@@ -3,16 +3,16 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const SOUNDS = [
-    { key: "벧", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, spec: { vowels: ["e"], not: ["u", "o", "a", "i", "eo"] } },
-    { key: "우", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true, spec: { vowels: ["u", "o", "eu"], not: ["i", "e", "a"] } },
-    { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true, spec: { vowels: ["i"], not: ["u", "o", "a", "eo"] } },
-    { key: "팍", act: "박치기", hint: "짧고 세게! 'ㅍ' 숨을 확 내뱉으며. 상자를 부숴요.", long: false, spec: { vowels: ["a", "eo"], not: ["i", "u", "e", "o"], breath: true } },
+    { key: "벧", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false },
+    { key: "우", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true },
+    { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true },
+    { key: "팍", act: "박치기", hint: "짧고 세게! 상자를 부숴요.", long: false },
   ];
-  const TAKES = 3, STORE = "uaak-cal-v1", VOICE_STORE = "uaak-voice-v1";
+  const TAKES = 3, STORE = "uaak-cal-v2", VOICE_STORE = "uaak-voice-v2";
 
   // ---------- microphone -> sound events ----------
-  const matcher = Sound.createMatcher();
-  let actx = null, detector = null, analyzer = null, micOn = false, ring = null, ringN = 0;
+  const bank = Voice.createBank();
+  let actx = null, engine = null, vad = null, micOn = false, ring = null, ringN = 0;
   const subs = new Set();
   const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
   const diag = { rate: 0, buf: null, n: 0, log: [], settings: null };
@@ -23,9 +23,16 @@
   on((e) => {
     if (e.type === "level") { lastDb = e.db; floorDb = e.floor; return; }
     if (e.type === "hold") return;
-    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), at: e.at && +e.at.toFixed(3), dur: e.dur, dropped: e.dropped, mode });
+    if (e.type === "error") { note({ ev: "error", msg: String(e.error && e.error.message || e.error) }); return; }
+    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), lim: e.lim && +e.lim.toFixed(2), stage: e.stage, at: e.at && +e.at.toFixed(3), dur: e.dur, mode });
   });
 
+  async function loadModel() {            // Silero VAD (2 MB) on the ONNX runtime; once per visit
+    if (vad) return vad;
+    ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
+    vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
+    return vad;
+  }
   async function startMic() {
     if (micOn) return;
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
@@ -37,16 +44,14 @@
     const src = actx.createMediaStreamSource(stream);
     const proc = actx.createScriptProcessor(512, 1, 1);
     const mute = actx.createGain(); mute.gain.value = 0;
-    analyzer = Sound.createAnalyzer(actx.sampleRate);
-    detector = Sound.createDetector(matcher, emit);
-    const onFrame = (f) => detector.frame(f);
+    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, bank, onEvent: emit });
     ring = new Float32Array(Math.round(actx.sampleRate * 8)); ringN = 0;
     diag.rate = actx.sampleRate; diag.buf = new Int16Array(Math.round(actx.sampleRate * 120)); diag.n = 0;
     proc.onaudioprocess = (ev) => {
       const x = ev.inputBuffer.getChannelData(0), D = diag.buf;
       for (let i = 0; i < x.length; i++) { ring[(ringN + i) % ring.length] = x[i]; D[(ringN + i) % D.length] = Math.max(-32768, Math.min(32767, x[i] * 32767)); }
       ringN += x.length; diag.n = ringN;
-      analyzer.push(x, onFrame);
+      engine.push(x);
     };
     src.connect(proc); proc.connect(mute); mute.connect(actx.destination);
     window.__keepMic = [stream, src, proc, mute];
@@ -60,7 +65,7 @@
     const D = diag.buf, len = Math.min(diag.n, D.length), first = diag.n - len, pcm = new Int16Array(len);
     for (let i = 0; i < len; i++) pcm[i] = D[(first + i) % D.length];
     const info = new TextEncoder().encode(JSON.stringify({ startT: first / diag.rate, rate: diag.rate, settings: diag.settings, ua: navigator.userAgent,
-      floor: detector && detector.floor, limit: matcher.limit, sounds: SOUNDS.map((s) => s.key), log: diag.log }));
+      floor: engine && engine.floor, lims: bank.lims, sounds: SOUNDS.map((s) => s.key), log: diag.log }));
     const pad = info.length & 1, size = 44 + 8 + info.length + pad + pcm.byteLength - 8;
     const head = new DataView(new ArrayBuffer(44 + 8 + info.length + pad)); let o = 0;
     const str = (s) => { for (const c of s) head.setUint8(o++, c.charCodeAt(0)); }, u32 = (v) => { head.setUint32(o, v, true); o += 4; }, u16 = (v) => { head.setUint16(o, v, true); o += 2; };
@@ -179,6 +184,8 @@
   }
   let keyboardOnly = false;
   async function begin(useSaved) {
+    try { $("msg").textContent = "음성 인식 모델 불러오는 중… (처음 한 번, 몇 초)"; await loadModel(); $("msg").textContent = ""; }
+    catch (e) { $("msg").textContent = "음성 인식 모델을 못 불러왔어요. 새로고침해 주세요. (" + (e && e.message || e) + ")"; return; }
     try { await startMic(); }
     catch (e) {
       $("msg").textContent = e.name === "NotAllowedError" ? "마이크 권한이 막혀 있어요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요."
@@ -193,15 +200,15 @@
     mode = "calibrate"; $("hud").hidden = true;
     await quiet();
     for (let i = 0; i < SOUNDS.length; i++) await teach(i);
-    for (let round = 0; round < 3; round++) {           // samples that come out as another sound: record that one again
-      const { confused, limit } = matcher.tune(Sound.DECIDE);
-      note({ ev: "tune", limit, confused });
+    for (let round = 0; round < 3; round++) {           // a take that is closer to another of the player's sounds: record that sound again
+      const { confused } = bank.tune();
+      note({ ev: "tune", confused });
       if (!confused.length) break;
       const c = confused[0], i = SOUNDS.findIndex((s) => s.key === c.label);
-      await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 헷갈려요.`, `'${c.label}'만 한 번 더 할게요. 조금 더 또렷하게!`);
+      await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 너무 비슷해요.`, `'${c.label}'만 한 번 더 할게요. '${c.as}'랑 확실히 다르게!`);
       await teach(i);
     }
-    matcher.tune(Sound.DECIDE);
+    bank.tune();
     save(); saveVoices();
     testScreen();
   }
@@ -215,16 +222,11 @@
     return new Promise((done) => {
       show(`<h2>2초만 조용히!</h2><p>방 안의 기본 소음을 재고 있어요.</p><div class="bar"><i id="lb"></i></div>`);
       levelBar("lb");
-      const vals = [], off = on((e) => { if (e.type === "level") vals.push(e.db); });
-      setTimeout(() => {
-        off(); vals.sort((a, b) => a - b);
-        detector.floor = Math.max(-78, Math.min(-38, vals.length ? vals[Math.floor(vals.length / 2)] : -62));
-        done();
-      }, 2000);
+      setTimeout(done, 2000);              // the engine listens to the room meanwhile
     });
   }
   function check(s, r) {
-    if (r.peak - r.floor < 17) return "조금 더 크게!";
+    if (r.peak - r.floor < 12) return "조금 더 크게!";
     if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
     if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
@@ -234,7 +236,7 @@
   function teach(i) {
     const s = SOUNDS[i];
     return new Promise((done) => {
-      matcher.clear(s.key);
+      bank.clear(s.key);
       show(`<p class="small">${i + 1} / ${SOUNDS.length} · 따라 해 보세요 (${TAKES}번)</p>
         <div class="big" id="big">${s.key}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div><p>${s.hint}</p>
         <div class="dots">${"<span></span>".repeat(TAKES)}</div><div class="bar"><i id="lb"></i><u id="lt"></u></div>
@@ -243,25 +245,16 @@
       let got = 0, misses = 0;
       voices[s.key] = [];
       const dots = () => card.querySelectorAll(".dots span");
-      const next = () => detector.record((r) => {
+      const next = () => engine.record((r) => {
         const err = check(s, r);
+        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err });
         if (err) { $("msg").textContent = err; return next(); }
-        const v = Sound.verify(s.spec, r.frames);
-        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: r.dur, ok: v.ok, why: v.why, heard: v.heard,
-          f1: Math.round(v.d.f1), f2: Math.round(v.d.f2), breath: v.d.breathMs, top: v.d.vowels.slice(0, 3).map(([x, y]) => x + ":" + y.toFixed(2)).join(" ") });
-        if (!v.ok && ++misses < 3) {
-          $("msg").textContent = v.why === "vowel" ? `'${s.key}' 말고 '${v.heard}'처럼 들려요. 다시!`
-            : v.why === "breath" ? `'ㅍ' 숨소리가 안 들려요. 앞에서 숨을 확 내뱉으며 '팍!'`
-            : "목소리가 잘 안 들려요. 조금 더 크고 또렷하게!";
-          return next();
-        }
-        const kept = v.ok ? "" : "잘 모르겠지만 이 소리로 할게요. 친구들이 들어 보면 알겠죠?";
-        misses = 0;
-        matcher.add(s.key, r.seq); voices[s.key].push(cut(r)); got++;
+        const kept = "";
+        bank.add(s.key, r.tmpl, r.peak); voices[s.key].push(cut(r)); got++;
         dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
         if (got >= TAKES) setTimeout(done, kept ? 1400 : 450); else next();
       });
-      $("redo").onclick = () => { detector.cancelRecord(); matcher.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); next(); };
+      $("redo").onclick = () => { engine.cancelRecord(); bank.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); next(); };
       next();
     });
   }
@@ -287,18 +280,18 @@
   }
   function save() {
     try {
-      const bank = {};
-      for (const [k, a] of Object.entries(matcher.bank)) bank[k] = a.map((seq) => seq.map((f) => Array.from(f, (v) => Math.round(v * 100) / 100)));
-      localStorage.setItem(STORE, JSON.stringify({ floor: detector.floor, limit: matcher.limit, bank }));
+      const out = {};
+      for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)) }));
+      localStorage.setItem(STORE, JSON.stringify({ bank: out }));
     } catch (e) { /* private mode: calibrate each time */ }
   }
   function load() { try { const d = JSON.parse(localStorage.getItem(STORE)); return d && d.bank ? d : null; } catch (e) { return null; } }
   function restore() {
     const d = load(); if (!d) return false;
-    matcher.clear();
-    for (const [k, a] of Object.entries(d.bank)) a.forEach((seq) => matcher.add(k, seq.map((f) => Float32Array.from(f))));
-    matcher.limit = d.limit; detector.floor = d.floor;
-    return SOUNDS.every((s) => matcher.bank[s.key] && matcher.bank[s.key].length);
+    bank.clear();
+    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak));
+    bank.tune();
+    return SOUNDS.every((s) => bank.bank[s.key] && bank.bank[s.key].length);
   }
 
   // ---------- the stage ----------
@@ -552,5 +545,5 @@
   resetStage();
   requestAnimationFrame(loop);
   title();
-  window.__uaak = { voices, playVoice, matcher, get detector() { return detector; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
+  window.__uaak = { voices, playVoice, bank, get engine() { return engine; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
 })();
