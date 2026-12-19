@@ -178,27 +178,40 @@
     return out;
   }
 
+  // MFCCs with their change from frame to frame appended (half weight): a burst and a smooth vowel start differ in motion
+  const DW = (typeof process !== "undefined" && process.env && process.env.DW) ? +process.env.DW : 0;   // off for now: on test voices it added wrong commands
+  function withDeltas(seq) {
+    const n = seq.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const a = seq[Math.max(0, i - 1)], b = seq[Math.min(n - 1, i + 1)], f = new Float32Array(NCEP * 2);
+      for (let c = 0; c < NCEP; c++) { f[c] = seq[i][c]; f[NCEP + c] = (b[c] - a[c]) * DW; }
+      out.push(f);
+    }
+    return out;
+  }
   function createMatcher() {
     const bank = {};                        // label -> [sequence of mfcc arrays]
+    const feats = {};                       // the same with deltas, for comparing
     let limit = Infinity;
     const api = {
       bank,
-      clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; },
-      add(label, seq) { (bank[label] = bank[label] || []).push(seq); },
+      clear(label) { if (label) { delete bank[label]; delete feats[label]; } else for (const k in bank) { delete bank[k]; delete feats[k]; } },
+      add(label, seq) { (bank[label] = bank[label] || []).push(seq); (feats[label] = feats[label] || []).push(withDeltas(seq)); },
       labels() { return Object.keys(bank); },
       // nearest label by its closest sample; q is the start of a sound (array of mfcc)
       classify(q, skip) {
-        const per = {};
-        for (const label in bank) for (let k = 0; k < bank[label].length; k++) {
+        const per = {}, qf = withDeltas(q);
+        for (const label in feats) for (let k = 0; k < feats[label].length; k++) {
           if (skip && skip[0] === label && skip[1] === k) continue;
-          const d = dtw(q, bank[label][k]);
+          const d = dtw(qf, feats[label][k]);
           if (!(label in per) || d < per[label]) per[label] = d;
         }
         const ranked = Object.entries(per).sort((a, b) => a[1] - b[1]);
         if (!ranked.length) return { label: null, d: Infinity, ok: false, per };
         const [label, d] = ranked[0], second = ranked[1] ? ranked[1][1] : Infinity;
-        const ok = d <= limit && d < second * 0.92;
-        return { label, d, second, ok, per };
+        const ok = d <= limit && d < second * 0.85;
+        const sure = ok && d < second * 0.72;     // clearly this one: no need to listen longer
+        return { label, d, second, ok, sure, per };
       },
       // after recording: how far apart the player's own samples are, which sets how far a sound may be and
       // still count; also lists the samples that come out as another sound (to record again)
@@ -210,7 +223,7 @@
         });
         within.sort((a, b) => a - b);
         const typical = within.length ? within[Math.floor(within.length * 0.75)] : 30;
-        limit = typical * 1.9 + 2;
+        limit = typical * 1.6 + 1.5;
         return { limit, confused };
       },
       get limit() { return limit; }, set limit(v) { limit = v; },
@@ -219,26 +232,33 @@
   }
 
   // ---------- detector ----------
-  const DECIDE = 9;            // frames of a sound heard before deciding which one it is (~90 ms)
-  const END_QUIET = 7;         // quiet frames that end a sound (~70 ms)
+  const DECIDE = 9;            // frames of a sound heard before deciding which one it is (~90 ms), when it is clear
+  const DECIDE_MAX = 15;       // otherwise listen up to ~150 ms
+  const MIN_LEN = 6;           // shorter than ~60 ms is a click or a breath, not a command
+  const END_QUIET = 11;        // quiet frames that end a sound (~110 ms): the closing 'ㅌ' of 벧 stays part of it
+  const REST = 12;             // after a sound, ~120 ms in which a new one cannot start
   const MAX_LEN = 400;         // frames (4 s)
   function createDetector(matcher, emit, opts) {
-    const DEC = (opts && opts.decide) || DECIDE;
-    let floor = -62, state = "idle", frames = [], quiet = 0, decided = false, peak = -99, pitchSum = 0, pitchN = 0;
+    const DEC = (opts && opts.decide) || DECIDE, DEC_MAX = Math.max(DEC, (opts && opts.decideMax) || DECIDE_MAX);
+    let floor = -62, state = "idle", frames = [], quiet = 0, decided = false, peak = -99, pitchSum = 0, pitchN = 0, rest = 0, onsetSent = false;
     let recording = null;                 // when set, the next whole sound is handed to it instead of matched
-    const onLevel = () => Math.max(floor + 16, -52), offLevel = () => Math.max(floor + 9, -58);
-    function decide() {
+    const onLevel = () => Math.max(floor + 18, -50), offLevel = () => Math.max(floor + 10, -57);
+    // returns false when it is not clear yet and more of the sound should be heard
+    function decide(force) {
+      const n = Math.min(frames.length, DEC_MAX);
+      const r = matcher.classify(frames.slice(0, n).map((f) => f.mfcc));
+      if (!force && !r.sure && frames.length < DEC_MAX) return false;
       decided = true;
-      const q = frames.slice(0, DEC).map((f) => f.mfcc);
-      const r = matcher.classify(q);
-      emit({ type: "sound", t: frames[0].t, at: frames[Math.min(frames.length, DEC) - 1].t, label: r.ok ? r.label : "?", guess: r.label, d: r.d, second: r.second, loud: loudness(), pitch: pitchN ? pitchSum / pitchN : 0 });
+      emit({ type: "sound", t: frames[0].t, at: frames[n - 1].t, label: r.ok ? r.label : "?", guess: r.label, d: r.d, second: r.second, loud: loudness(), pitch: pitchN ? pitchSum / pitchN : 0 });
+      return true;
     }
     const loudness = () => Math.max(0, Math.min(1, (peak - onLevel()) / 26));
     function finish() {
       const dur = frames.length / 100;
       if (recording) { const cb = recording; recording = null; cb({ seq: frames.map((f) => f.mfcc), frames: frames.slice(), dur, peak, floor, t0: frames[0].t, t1: frames[frames.length - 1].t }); }
-      else { if (!decided) decide(); emit({ type: "end", t: frames[frames.length - 1].t, dur }); }
-      state = "idle"; frames = []; quiet = 0; decided = false; peak = -99; pitchSum = 0; pitchN = 0;
+      else if (frames.length < MIN_LEN && !decided) { if (onsetSent) emit({ type: "end", t: frames[frames.length - 1].t, dur, dropped: true }); }
+      else { if (!decided) decide(true); emit({ type: "end", t: frames[frames.length - 1].t, dur }); }
+      state = "idle"; frames = []; quiet = 0; decided = false; peak = -99; pitchSum = 0; pitchN = 0; rest = REST; onsetSent = false;
     }
     return {
       get floor() { return floor; }, set floor(v) { floor = v; },
@@ -249,9 +269,10 @@
         if (state === "idle") {
           // the room's own noise: follow quickly down, slowly up
           if (f.db < floor) floor = floor * 0.7 + f.db * 0.3; else if (f.db < floor + 10) floor += 0.03;
-          if (f.db > onLevel()) {
+          if (rest > 0) rest--;
+          else if (f.db > onLevel()) {
             state = "on"; frames = [f]; quiet = 0; peak = f.db;
-            if (!recording) emit({ type: "onset", t: f.t, db: f.db });
+            if (!recording) { emit({ type: "onset", t: f.t, db: f.db }); onsetSent = true; }
           }
           emit({ type: "level", db: f.db, floor });
           return;
@@ -260,7 +281,7 @@
         if (f.pitch) { pitchSum += f.pitch; pitchN++; }
         emit({ type: "level", db: f.db, floor });
         if (f.db < offLevel()) quiet++; else quiet = 0;
-        if (!recording && !decided && frames.length >= DEC) decide();
+        if (!recording && !decided && frames.length >= DEC && quiet === 0) decide(false);
         if (!recording && decided && quiet === 0) emit({ type: "hold", t: f.t, dur: frames.length / 100, db: f.db, loud: Math.max(0, Math.min(1, (f.db - onLevel()) / 26)), pitch: f.pitch });
         if (quiet >= END_QUIET || frames.length >= MAX_LEN) { frames.length -= Math.min(quiet, frames.length - 1); finish(); }
       },
@@ -290,15 +311,15 @@
     const cent = median(mid.map((f) => f.cent));
     return { f1, f2, cent, breathMs: breath * 10, voicedMs: voiced.length * 10, vowels: f1 ? vowelOf(f1, f2) : [] };
   }
-  // spec: { vowels: ["e"], breath: true|false|undefined }. Lenient: the asked vowel may be second if close to the first.
+  // spec: { vowels: ["e"], not: ["u", "o", "a"], breath: true|undefined }. Lenient on purpose: it refuses only a vowel
+  // that is clearly another one (in spec.not) and clearly nearer than the asked one; a wrong "no" is worse than a missed one.
   function verify(spec, frames) {
     const d = describe(frames);
-    if (d.voicedMs < 40 || !d.vowels.length) return { ok: false, why: "voice", d };
-    const [first, second] = d.vowels;
+    if (d.voicedMs < 30 || !d.vowels.length) return { ok: true, unsure: true, d };
+    const [first] = d.vowels;
     const asked = d.vowels.find(([v]) => spec.vowels.includes(v));
-    const vowelOk = spec.vowels.includes(first[0]) || (asked && asked[1] - first[1] < 0.06);   // lenient: a wrong "no" is worse than a missed one
-    if (!vowelOk) return { ok: false, why: "vowel", heard: VOWEL_KO[first[0]], d };
-    if (spec.breath === true && d.breathMs < 20) return { ok: false, why: "breath", d };
+    if (spec.not.includes(first[0]) && (!asked || asked[1] - first[1] > 0.12)) return { ok: false, why: "vowel", heard: VOWEL_KO[first[0]], d };
+    if (spec.breath === true && d.breathMs < 10 && ["a", "eo"].includes(first[0])) return { ok: false, why: "breath", d };
     return { ok: true, d };
   }
 

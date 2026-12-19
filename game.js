@@ -3,10 +3,10 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const SOUNDS = [
-    { key: "벧", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, spec: { vowels: ["e"] } },
-    { key: "우", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true, spec: { vowels: ["u", "o"] } },
-    { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true, spec: { vowels: ["i"] } },
-    { key: "팍", act: "박치기", hint: "짧고 세게! 'ㅍ' 숨을 확 내뱉으며. 상자를 부숴요.", long: false, spec: { vowels: ["a", "eo"], breath: true } },
+    { key: "벧", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, spec: { vowels: ["e"], not: ["u", "o", "a", "i", "eo"] } },
+    { key: "우", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true, spec: { vowels: ["u", "o", "eu"], not: ["i", "e", "a"] } },
+    { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true, spec: { vowels: ["i"], not: ["u", "o", "a", "eo"] } },
+    { key: "팍", act: "박치기", hint: "짧고 세게! 'ㅍ' 숨을 확 내뱉으며. 상자를 부숴요.", long: false, spec: { vowels: ["a", "eo"], not: ["i", "u", "e", "o"], breath: true } },
   ];
   const TAKES = 3, STORE = "uaak-cal-v1", VOICE_STORE = "uaak-voice-v1";
 
@@ -15,17 +15,24 @@
   let actx = null, detector = null, analyzer = null, micOn = false, ring = null, ringN = 0;
   const subs = new Set();
   const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
+  const diag = { rate: 0, buf: null, n: 0, log: [], settings: null };
+  const note = (e) => { if (diag.log.length < 4000) diag.log.push(e); };
   let muteUntil = 0;                      // while a recorded voice plays back, the mic must not turn it into commands
   const emit = (e) => { if (e.type !== "level" && performance.now() < muteUntil) return; for (const fn of [...subs]) fn(e); };
   let lastDb = -90, floorDb = -62;
-  on((e) => { if (e.type === "level") { lastDb = e.db; floorDb = e.floor; } });
+  on((e) => {
+    if (e.type === "level") { lastDb = e.db; floorDb = e.floor; return; }
+    if (e.type === "hold") return;
+    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), at: e.at && +e.at.toFixed(3), dur: e.dur, dropped: e.dropped, mode });
+  });
 
   async function startMic() {
     if (micOn) return;
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
     actx.resume();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("no mic"), { name: "NoMic" });
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    try { diag.settings = stream.getAudioTracks()[0].getSettings(); } catch (e) { /* older browsers */ }
     await actx.resume();
     const src = actx.createMediaStreamSource(stream);
     const proc = actx.createScriptProcessor(512, 1, 1);
@@ -34,10 +41,11 @@
     detector = Sound.createDetector(matcher, emit);
     const onFrame = (f) => detector.frame(f);
     ring = new Float32Array(Math.round(actx.sampleRate * 8)); ringN = 0;
+    diag.rate = actx.sampleRate; diag.buf = new Int16Array(Math.round(actx.sampleRate * 120)); diag.n = 0;
     proc.onaudioprocess = (ev) => {
-      const x = ev.inputBuffer.getChannelData(0);
-      for (let i = 0; i < x.length; i++) ring[(ringN + i) % ring.length] = x[i];
-      ringN += x.length;
+      const x = ev.inputBuffer.getChannelData(0), D = diag.buf;
+      for (let i = 0; i < x.length; i++) { ring[(ringN + i) % ring.length] = x[i]; D[(ringN + i) % D.length] = Math.max(-32768, Math.min(32767, x[i] * 32767)); }
+      ringN += x.length; diag.n = ringN;
       analyzer.push(x, onFrame);
     };
     src.connect(proc); proc.connect(mute); mute.connect(actx.destination);
@@ -46,6 +54,25 @@
   }
   const onLevel = () => Math.max(floorDb + 16, -52);
   const pct = (db) => Math.max(0, Math.min(100, (db + 70) / 60 * 100));
+
+  function saveDiag() {                  // one .wav: the last 2 minutes of mic sound, with the engine's log inside a "uaak" chunk
+    if (!diag.buf) return false;
+    const D = diag.buf, len = Math.min(diag.n, D.length), first = diag.n - len, pcm = new Int16Array(len);
+    for (let i = 0; i < len; i++) pcm[i] = D[(first + i) % D.length];
+    const info = new TextEncoder().encode(JSON.stringify({ startT: first / diag.rate, rate: diag.rate, settings: diag.settings, ua: navigator.userAgent,
+      floor: detector && detector.floor, limit: matcher.limit, sounds: SOUNDS.map((s) => s.key), log: diag.log }));
+    const pad = info.length & 1, size = 44 + 8 + info.length + pad + pcm.byteLength - 8;
+    const head = new DataView(new ArrayBuffer(44 + 8 + info.length + pad)); let o = 0;
+    const str = (s) => { for (const c of s) head.setUint8(o++, c.charCodeAt(0)); }, u32 = (v) => { head.setUint32(o, v, true); o += 4; }, u16 = (v) => { head.setUint16(o, v, true); o += 2; };
+    str("RIFF"); u32(size); str("WAVE"); str("fmt "); u32(16); u16(1); u16(1); u32(diag.rate); u32(diag.rate * 2); u16(2); u16(16);
+    str("uaak"); u32(info.length); new Uint8Array(head.buffer).set(info, o); o += info.length + pad;
+    str("data"); u32(pcm.byteLength);
+    const blob = new Blob([head.buffer, pcm.buffer], { type: "audio/wav" }), a = document.createElement("a");
+    const d = new Date(), stamp = `${d.getMonth() + 1}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+    a.href = URL.createObjectURL(blob); a.download = `uaak-diag-${stamp}.wav`; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    return true;
+  }
 
   // ---------- 들려주기: the takes each player recorded, played back to everyone ----------
   const voices = {};                      // key -> [{ rate, data: Float32Array }]
@@ -167,7 +194,8 @@
     await quiet();
     for (let i = 0; i < SOUNDS.length; i++) await teach(i);
     for (let round = 0; round < 3; round++) {           // samples that come out as another sound: record that one again
-      const { confused } = matcher.tune(Sound.DECIDE);
+      const { confused, limit } = matcher.tune(Sound.DECIDE);
+      note({ ev: "tune", limit, confused });
       if (!confused.length) break;
       const c = confused[0], i = SOUNDS.findIndex((s) => s.key === c.label);
       await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 헷갈려요.`, `'${c.label}'만 한 번 더 할게요. 조금 더 또렷하게!`);
@@ -219,17 +247,19 @@
         const err = check(s, r);
         if (err) { $("msg").textContent = err; return next(); }
         const v = Sound.verify(s.spec, r.frames);
+        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: r.dur, ok: v.ok, why: v.why, heard: v.heard,
+          f1: Math.round(v.d.f1), f2: Math.round(v.d.f2), breath: v.d.breathMs, top: v.d.vowels.slice(0, 3).map(([x, y]) => x + ":" + y.toFixed(2)).join(" ") });
         if (!v.ok && ++misses < 3) {
           $("msg").textContent = v.why === "vowel" ? `'${s.key}' 말고 '${v.heard}'처럼 들려요. 다시!`
             : v.why === "breath" ? `'ㅍ' 숨소리가 안 들려요. 앞에서 숨을 확 내뱉으며 '팍!'`
             : "목소리가 잘 안 들려요. 조금 더 크고 또렷하게!";
           return next();
         }
-        const note = v.ok ? "" : "잘 모르겠지만 이 소리로 할게요. 친구들이 들어 보면 알겠죠?";
+        const kept = v.ok ? "" : "잘 모르겠지만 이 소리로 할게요. 친구들이 들어 보면 알겠죠?";
         misses = 0;
         matcher.add(s.key, r.seq); voices[s.key].push(cut(r)); got++;
-        dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = note;
-        if (got >= TAKES) setTimeout(done, note ? 1400 : 450); else next();
+        dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
+        if (got >= TAKES) setTimeout(done, kept ? 1400 : 450); else next();
       });
       $("redo").onclick = () => { detector.cancelRecord(); matcher.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); next(); };
       next();
@@ -239,9 +269,11 @@
     show(`<h2>소리 테스트</h2><p>하나씩 내 보세요. 맞는 칸에 불이 들어오면 성공!</p>
       <div class="test">${SOUNDS.map((s) => `<div id="t-${s.key}"><b>${s.key}</b><small>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button></div>`).join("")}</div>
       <p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-      <div class="row"><button id="b3" type="button">내 소리 모두 들려주기</button></div>
+      <div class="row"><button id="b3" type="button">내 소리 모두 들려주기</button><button id="b4" type="button">진단 녹음 저장</button></div>
+      <p class="small">인식이 이상하면: 소리 몇 번 내 본 뒤 진단 녹음 저장 → 그 파일을 Claude에게 첨부</p>
       <div class="row"><button class="go" id="b1" type="button">게임 시작</button><button id="b2" type="button">처음부터 다시 맞추기</button></div>`);
     card.querySelectorAll(".play").forEach((b) => (b.onclick = () => { const list = voices[b.dataset.k] || []; playVoice(list[Math.floor(Math.random() * list.length)]); }));
+    $("b4").onclick = () => { if (!saveDiag()) $("tres").textContent = "마이크를 켠 뒤에 저장할 수 있어요."; };
     $("b3").onclick = () => playAll((k) => { card.querySelectorAll(".test div").forEach((d) => d.classList.toggle("hit", d.id === "t-" + k)); });
     levelBar("lb", "lt");
     const off = on((e) => {
@@ -399,6 +431,7 @@
     $("b2").onclick = () => (keyboardOnly ? title() : calibrate());
   }
   $("restart").onclick = () => { if (mode === "play") startGame(); };
+  $("diag").onclick = () => saveDiag();
   $("recal").onclick = () => { if (keyboardOnly) return title(); mode = "calibrate"; calibrate(); };
 
   // ---------- drawing ----------
