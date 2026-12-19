@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>우아악벧 (가제)</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1e1b2e;--paper:#fffaf0;--tomato:#ff5d4f;--sun:#ffd23f;--sky:#9fe0ff;--leaf:#5cc46a;--ui:"Jua",system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--ink);color:var(--ink);font:17px/1.45 var(--ui);overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+button{font:inherit;color:inherit;cursor:pointer}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#game{position:fixed;inset:0;width:100%;height:100%;display:block;background:var(--sky)}
+#hud{position:fixed;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+#hud[hidden]{display:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap;pointer-events:auto}
+.chip{background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:3px 10px 2px;box-shadow:3px 3px 0 var(--ink);font-size:15px;transition:transform .08s,background .08s}
+.chip b{font-size:20px;margin-right:4px;font-weight:400}
+.chip.hit{background:var(--sun);transform:translateY(-3px) rotate(-3deg)}
+.meter{width:96px;height:22px;border:3px solid var(--ink);border-radius:12px;background:var(--paper);overflow:hidden;box-shadow:3px 3px 0 var(--ink);position:relative}
+.meter i{position:absolute;inset:0 auto 0 0;width:0;background:var(--leaf)}
+.meter u{position:absolute;top:0;bottom:0;width:3px;background:var(--tomato)}
+.tools{margin-left:auto;display:flex;gap:6px;pointer-events:auto}
+.tools button,.card button{background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:6px 12px 4px;box-shadow:3px 3px 0 var(--ink);min-height:44px}
+.tools button:active,.card button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+#stat{background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:4px 10px 2px;box-shadow:3px 3px 0 var(--ink);font-size:15px}
+</style>
+<canvas id="game" aria-label="게임 화면"></canvas>
+<div id="hud" hidden>
+  <div class="meter" title="마이크 소리 크기"><i id="lvl"></i><u id="thr"></u></div>
+  <div class="chips" id="chips"></div>
+  <div id="stat">추락 0 · 0.0초</div>
+  <div class="tools"><button id="recal" type="button">다시 보정</button><button id="restart" type="button">처음부터</button></div>
+</div>
+
+<style>
+#overlay{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(30,27,46,.35)}
+#overlay[hidden]{display:none}
+.card{width:min(560px,100%);background:var(--paper);border:4px solid var(--ink);border-radius:26px;box-shadow:8px 8px 0 var(--ink);padding:26px 24px 22px;text-align:center}
+.card h1{font-size:46px;line-height:1.05;margin:0 0 6px;font-weight:400;letter-spacing:-.5px}
+.card h1 em{font-style:normal;color:var(--tomato)}
+.card h2{font-size:30px;line-height:1.1;margin:0 0 8px;font-weight:400}
+.card p{margin:6px 0;color:#4a4560}
+.card .small{font-size:14px}
+.card .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.card .go{background:var(--tomato);color:#fff;font-size:21px;padding:8px 22px 6px}
+.big{font-size:min(120px,26vw);line-height:1;margin:6px 0 2px;color:var(--tomato);transition:transform .1s}
+.big.pop{transform:scale(1.18) rotate(-4deg)}
+.act{font-size:22px}
+.dots{display:flex;gap:12px;justify-content:center;margin:12px 0 4px}
+.dots span{width:22px;height:22px;border-radius:50%;border:3px solid var(--ink);background:#fff}
+.dots span.on{background:var(--leaf)}
+.bar{height:18px;border:3px solid var(--ink);border-radius:10px;background:#fff;overflow:hidden;margin:10px auto 2px;max-width:320px;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;width:0;background:var(--leaf)}
+.bar u{position:absolute;top:0;bottom:0;width:3px;background:var(--tomato)}
+.msg{min-height:1.5em;color:var(--tomato)!important}
+.test{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.test div{border:3px solid var(--ink);border-radius:14px;padding:6px 2px 4px;background:#fff}
+.test div b{display:block;font-size:34px;font-weight:400;line-height:1.1}
+.test div.hit{background:var(--sun)}
+.test small{font-size:13px;color:#4a4560}
+.test .play{display:block;margin:6px auto 0;min-height:36px;padding:3px 8px 1px;font-size:13px;border-width:2px;box-shadow:2px 2px 0 var(--ink)}
+@media (pointer:coarse){.kb{display:none}}
+</style>
+<div id="overlay"><div class="card" id="card" role="dialog" aria-live="polite"></div></div>
+
+<script src="sound.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

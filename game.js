@@ -1,0 +1,523 @@
+// 우아악벧 (working title): steer a blob with silly sounds. Prototype: tutorial calibration + one stage.
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const SOUNDS = [
+    { key: "벧", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, spec: { vowels: ["e"] } },
+    { key: "우", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true, spec: { vowels: ["u", "o"] } },
+    { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true, spec: { vowels: ["i"] } },
+    { key: "팍", act: "박치기", hint: "짧고 세게! 'ㅍ' 숨을 확 내뱉으며. 상자를 부숴요.", long: false, spec: { vowels: ["a", "eo"], breath: true } },
+  ];
+  const TAKES = 3, STORE = "uaak-cal-v1", VOICE_STORE = "uaak-voice-v1";
+
+  // ---------- microphone -> sound events ----------
+  const matcher = Sound.createMatcher();
+  let actx = null, detector = null, analyzer = null, micOn = false, ring = null, ringN = 0;
+  const subs = new Set();
+  const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
+  let muteUntil = 0;                      // while a recorded voice plays back, the mic must not turn it into commands
+  const emit = (e) => { if (e.type !== "level" && performance.now() < muteUntil) return; for (const fn of [...subs]) fn(e); };
+  let lastDb = -90, floorDb = -62;
+  on((e) => { if (e.type === "level") { lastDb = e.db; floorDb = e.floor; } });
+
+  async function startMic() {
+    if (micOn) return;
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+    actx.resume();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("no mic"), { name: "NoMic" });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    await actx.resume();
+    const src = actx.createMediaStreamSource(stream);
+    const proc = actx.createScriptProcessor(512, 1, 1);
+    const mute = actx.createGain(); mute.gain.value = 0;
+    analyzer = Sound.createAnalyzer(actx.sampleRate);
+    detector = Sound.createDetector(matcher, emit);
+    const onFrame = (f) => detector.frame(f);
+    ring = new Float32Array(Math.round(actx.sampleRate * 8)); ringN = 0;
+    proc.onaudioprocess = (ev) => {
+      const x = ev.inputBuffer.getChannelData(0);
+      for (let i = 0; i < x.length; i++) ring[(ringN + i) % ring.length] = x[i];
+      ringN += x.length;
+      analyzer.push(x, onFrame);
+    };
+    src.connect(proc); proc.connect(mute); mute.connect(actx.destination);
+    window.__keepMic = [stream, src, proc, mute];
+    micOn = true;
+  }
+  const onLevel = () => Math.max(floorDb + 16, -52);
+  const pct = (db) => Math.max(0, Math.min(100, (db + 70) / 60 * 100));
+
+  // ---------- 들려주기: the takes each player recorded, played back to everyone ----------
+  const voices = {};                      // key -> [{ rate, data: Float32Array }]
+  function cut(r) {                       // the audio of a recording, from the ring buffer
+    if (!ring) return null;
+    const sr = actx.sampleRate, a = Math.round(r.t0 * sr) - Math.round(0.05 * sr), b = Math.round(r.t1 * sr) + Math.round(0.08 * sr);
+    const start = Math.max(a, ringN - ring.length + 1), end = Math.min(b, ringN), out = new Float32Array(Math.max(0, end - start));
+    for (let i = 0; i < out.length; i++) out[i] = ring[(start + i) % ring.length];
+    return { rate: sr, data: out };
+  }
+  function playVoice(v) {
+    if (!actx || !v || !v.data.length) return 0;
+    const buf = actx.createBuffer(1, v.data.length, v.rate); buf.copyToChannel(v.data, 0);
+    const s = actx.createBufferSource(); s.buffer = buf; s.connect(actx.destination); s.start();
+    muteUntil = Math.max(muteUntil, performance.now() + buf.duration * 1000 + 350);
+    return buf.duration;
+  }
+  async function playAll(onEach) {
+    for (const s of SOUNDS) {
+      const v = (voices[s.key] || [])[0]; if (!v) continue;
+      onEach && onEach(s.key);
+      const d = playVoice(v); await new Promise((r) => setTimeout(r, d * 1000 + 350));
+    }
+    onEach && onEach(null);
+  }
+  function saveVoices() {                 // first take of each sound, 16 kHz, so it can still be played after a reload
+    try {
+      const out = {};
+      for (const [k, list] of Object.entries(voices)) {
+        const v = list[0]; if (!v) continue;
+        const step = v.rate / 16000, n = Math.floor(v.data.length / step), pcm = new Int16Array(n);
+        for (let i = 0; i < n; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v.data[Math.floor(i * step)] * 32767)));
+        let bin = ""; const bytes = new Uint8Array(pcm.buffer);
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        out[k] = btoa(bin);
+      }
+      localStorage.setItem(VOICE_STORE, JSON.stringify(out));
+    } catch (e) { /* storage full or private mode: playback only for this visit */ }
+  }
+  function loadVoices() {
+    try {
+      const d = JSON.parse(localStorage.getItem(VOICE_STORE) || "{}");
+      for (const [k, b64] of Object.entries(d)) {
+        const bin = atob(b64), pcm = new Int16Array(bin.length >> 1);
+        for (let i = 0; i < pcm.length; i++) pcm[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+        voices[k] = [{ rate: 16000, data: Float32Array.from(pcm, (v) => v / 32768) }];
+      }
+    } catch (e) { /* nothing saved */ }
+  }
+
+  // ---------- little sound effects (quiet: the mic should not hear them) ----------
+  const sfx = {
+    tone(f0, f1, dur, type = "sine", vol = 0.08) {
+      if (!actx) return;
+      const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+    },
+    noise(dur, vol = 0.08, freq = 1200) {
+      if (!actx) return;
+      const n = Math.floor(actx.sampleRate * dur), b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      const s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+      f.type = "lowpass"; f.frequency.value = freq; g.gain.value = vol;
+      s.buffer = b; s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+    },
+    jump(l) { this.tone(260, 620 + 300 * l, 0.16, "sine", 0.07); },
+    bonk() { this.noise(0.08, 0.1, 900); this.tone(180, 90, 0.1, "square", 0.04); },
+    crack() { this.noise(0.22, 0.12, 2400); },
+    fall() { this.tone(700, 140, 0.55, "triangle", 0.06); },
+    huh() { this.tone(330, 470, 0.12, "triangle", 0.05); setTimeout(() => this.tone(470, 330, 0.12, "triangle", 0.05), 120); },
+    win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.18, "square", 0.04), i * 110)); },
+  };
+
+  // ---------- cards (title, calibration, test, clear) ----------
+  const overlay = $("overlay"), card = $("card");
+  const show = (html) => { overlay.hidden = false; card.innerHTML = html; };
+  const hide = () => { overlay.hidden = true; card.innerHTML = ""; };
+  let barTimer = 0;
+  function levelBar(fillId, thrId) {          // live microphone bar in a card
+    cancelAnimationFrame(barTimer);
+    const tick = () => {
+      const f = $(fillId), u = $(thrId);
+      if (!f) return;
+      f.style.width = pct(lastDb) + "%"; if (u) u.style.left = pct(onLevel()) + "%";
+      barTimer = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  const pop = (id) => { const el = $(id); if (!el) return; el.classList.add("pop"); setTimeout(() => el.classList.remove("pop"), 120); };
+
+  function title(msg) {
+    const saved = load();
+    mode = "title"; $("hud").hidden = true;
+    show(`<h1>우아악<em>벧</em></h1><p>이상한 소리로 조종하는 바보 게임 · 시험판</p>
+      <p class="small">게임이 정해 주는 소리 4개를 따라 하면, 그 소리로 캐릭터가 움직여요.<br>헤드셋이나 이어폰 마이크를 쓰면 훨씬 잘 돼요.</p>
+      <div class="row"><button class="go" id="b1" type="button">${saved ? "바로 하기" : "마이크 켜고 시작"}</button>${saved ? '<button id="b2" type="button">소리 다시 맞추기</button>' : ""}</div>
+      <p class="msg" id="msg">${msg || ""}</p>
+      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 우, ← 이, 스페이스 벧(Shift는 크게), X 팍 <button id="b3" type="button">키보드로 하기</button></p>`);
+    $("b1").onclick = () => begin(!!saved);
+    if (saved) $("b2").onclick = () => begin(false);
+    $("b3").onclick = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); keyboardOnly = true; startGame(); };
+  }
+  let keyboardOnly = false;
+  async function begin(useSaved) {
+    try { await startMic(); }
+    catch (e) {
+      $("msg").textContent = e.name === "NotAllowedError" ? "마이크 권한이 막혀 있어요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요."
+        : "여기서는 마이크를 열 수 없어요. PC 크롬이나 https 주소에서 열어 주세요.";
+      return;
+    }
+    keyboardOnly = false;
+    if (useSaved && restore()) { loadVoices(); return startGame(); }
+    calibrate();
+  }
+  async function calibrate() {
+    mode = "calibrate"; $("hud").hidden = true;
+    await quiet();
+    for (let i = 0; i < SOUNDS.length; i++) await teach(i);
+    for (let round = 0; round < 3; round++) {           // samples that come out as another sound: record that one again
+      const { confused } = matcher.tune(Sound.DECIDE);
+      if (!confused.length) break;
+      const c = confused[0], i = SOUNDS.findIndex((s) => s.key === c.label);
+      await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 헷갈려요.`, `'${c.label}'만 한 번 더 할게요. 조금 더 또렷하게!`);
+      await teach(i);
+    }
+    matcher.tune(Sound.DECIDE);
+    save(); saveVoices();
+    testScreen();
+  }
+  function notice(h, p) {
+    return new Promise((done) => {
+      show(`<h2>${h}</h2><p>${p}</p><div class="row"><button class="go" id="b1" type="button">좋아요</button></div>`);
+      $("b1").onclick = done;
+    });
+  }
+  function quiet() {
+    return new Promise((done) => {
+      show(`<h2>2초만 조용히!</h2><p>방 안의 기본 소음을 재고 있어요.</p><div class="bar"><i id="lb"></i></div>`);
+      levelBar("lb");
+      const vals = [], off = on((e) => { if (e.type === "level") vals.push(e.db); });
+      setTimeout(() => {
+        off(); vals.sort((a, b) => a - b);
+        detector.floor = Math.max(-78, Math.min(-38, vals.length ? vals[Math.floor(vals.length / 2)] : -62));
+        done();
+      }, 2000);
+    });
+  }
+  function check(s, r) {
+    if (r.peak - r.floor < 17) return "조금 더 크게!";
+    if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
+    if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~`;
+    if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
+    if (r.dur > 3) return "너무 길어요. 한 번 더!";
+    return "";
+  }
+  function teach(i) {
+    const s = SOUNDS[i];
+    return new Promise((done) => {
+      matcher.clear(s.key);
+      show(`<p class="small">${i + 1} / ${SOUNDS.length} · 따라 해 보세요 (${TAKES}번)</p>
+        <div class="big" id="big">${s.key}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div><p>${s.hint}</p>
+        <div class="dots">${"<span></span>".repeat(TAKES)}</div><div class="bar"><i id="lb"></i><u id="lt"></u></div>
+        <p class="msg" id="msg"></p><div class="row"><button id="redo" type="button">이 소리 처음부터</button></div>`);
+      levelBar("lb", "lt");
+      let got = 0, misses = 0;
+      voices[s.key] = [];
+      const dots = () => card.querySelectorAll(".dots span");
+      const next = () => detector.record((r) => {
+        const err = check(s, r);
+        if (err) { $("msg").textContent = err; return next(); }
+        const v = Sound.verify(s.spec, r.frames);
+        if (!v.ok && ++misses < 3) {
+          $("msg").textContent = v.why === "vowel" ? `'${s.key}' 말고 '${v.heard}'처럼 들려요. 다시!`
+            : v.why === "breath" ? `'ㅍ' 숨소리가 안 들려요. 앞에서 숨을 확 내뱉으며 '팍!'`
+            : "목소리가 잘 안 들려요. 조금 더 크고 또렷하게!";
+          return next();
+        }
+        const note = v.ok ? "" : "잘 모르겠지만 이 소리로 할게요. 친구들이 들어 보면 알겠죠?";
+        misses = 0;
+        matcher.add(s.key, r.seq); voices[s.key].push(cut(r)); got++;
+        dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = note;
+        if (got >= TAKES) setTimeout(done, note ? 1400 : 450); else next();
+      });
+      $("redo").onclick = () => { detector.cancelRecord(); matcher.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); next(); };
+      next();
+    });
+  }
+  function testScreen() {
+    show(`<h2>소리 테스트</h2><p>하나씩 내 보세요. 맞는 칸에 불이 들어오면 성공!</p>
+      <div class="test">${SOUNDS.map((s) => `<div id="t-${s.key}"><b>${s.key}</b><small>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button></div>`).join("")}</div>
+      <p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
+      <div class="row"><button id="b3" type="button">내 소리 모두 들려주기</button></div>
+      <div class="row"><button class="go" id="b1" type="button">게임 시작</button><button id="b2" type="button">처음부터 다시 맞추기</button></div>`);
+    card.querySelectorAll(".play").forEach((b) => (b.onclick = () => { const list = voices[b.dataset.k] || []; playVoice(list[Math.floor(Math.random() * list.length)]); }));
+    $("b3").onclick = () => playAll((k) => { card.querySelectorAll(".test div").forEach((d) => d.classList.toggle("hit", d.id === "t-" + k)); });
+    levelBar("lb", "lt");
+    const off = on((e) => {
+      if (e.type !== "sound") return;
+      card.querySelectorAll(".test div").forEach((d) => d.classList.remove("hit"));
+      const el = $("t-" + e.label); if (el) el.classList.add("hit");
+      $("tres").textContent = e.label === "?" ? `모르는 소리예요 (제일 비슷한 건 '${e.guess}')` : `'${e.label}' · 소리 시작 ${Math.round((e.at - e.t) * 1000)}ms 뒤 판별 · 크기 ${Math.round(e.loud * 100)}%`;
+    });
+    $("b1").onclick = () => { off(); startGame(); };
+    $("b2").onclick = () => { off(); calibrate(); };
+  }
+  function save() {
+    try {
+      const bank = {};
+      for (const [k, a] of Object.entries(matcher.bank)) bank[k] = a.map((seq) => seq.map((f) => Array.from(f, (v) => Math.round(v * 100) / 100)));
+      localStorage.setItem(STORE, JSON.stringify({ floor: detector.floor, limit: matcher.limit, bank }));
+    } catch (e) { /* private mode: calibrate each time */ }
+  }
+  function load() { try { const d = JSON.parse(localStorage.getItem(STORE)); return d && d.bank ? d : null; } catch (e) { return null; } }
+  function restore() {
+    const d = load(); if (!d) return false;
+    matcher.clear();
+    for (const [k, a] of Object.entries(d.bank)) a.forEach((seq) => matcher.add(k, seq.map((f) => Float32Array.from(f))));
+    matcher.limit = d.limit; detector.floor = d.floor;
+    return SOUNDS.every((s) => matcher.bank[s.key] && matcher.bank[s.key].length);
+  }
+
+  // ---------- the stage ----------
+  const cv = $("game"), cx = cv.getContext("2d");
+  const H = 540, GY = 440, R = 26, G = 2300;
+  const LEVEL = {
+    ground: [[-600, 900], [1020, 1780], [1980, 3500]],
+    blocks: [[2380, 2600, 120]],                  // x0, x1, height: a step to jump onto
+    crates: [1500, 1500, 1500],                   // one column of three
+    signs: [[150, "우~ = 오른쪽"], [700, "우~~ 하다가 벧!"], [1360, "팍! 팍! 팍!"], [1700, "우~ 길게, 벧 크게!!"], [2230, "높다! 크~게 벧!!"]],
+    goal: 3150,
+    checkpoints: [60, 1060, 2020],
+  };
+  let mode = "title", P, crates, parts, bubbles, camX = 0, startT = 0, clearT = 0, falls = 0, heard = 0, flash = {}, view = { s: 1, w: 960, oy: 0 };
+  function resetStage() {
+    P = { x: 60, y: GY - R, vx: 0, vy: 0, face: 1, ground: true, coyote: 0, walk: 0, loud: 0, dash: 0, squash: 0, mouth: "smile", mouthT: 0, wob: 0, dead: 0, buffered: 0, check: 0 };
+    crates = LEVEL.crates.map((x, i) => ({ x, y: GY - 64 * (i + 1), vy: 0, w: 64, h: 64, broken: false }));
+    parts = []; bubbles = []; camX = 0; falls = 0; heard = 0; startT = performance.now(); clearT = 0;
+  }
+  function startGame() {
+    hide(); resetStage(); mode = "play"; $("hud").hidden = false; renderChips();
+    cancelAnimationFrame(barTimer);
+  }
+  function renderChips() {
+    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.key}" title="내 '${s.key}' 들어보기"><b>${s.key}</b>${s.act}</button>`).join("");
+    $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => playVoice((voices[c.id.slice(2)] || [])[0])));
+  }
+  function hitChip(k) { const el = $("c-" + k); if (!el) return; el.classList.add("hit"); clearTimeout(flash[k]); flash[k] = setTimeout(() => el.classList.remove("hit"), 260); }
+  function say(text, sub) { bubbles.push({ text, sub, t: 0 }); if (bubbles.length > 2) bubbles.shift(); }
+
+  // what each sound does
+  function act(e) {
+    heard++;
+    if (e.label === "?") { P.wob = 1; P.mouth = "wave"; P.mouthT = 0.5; say("?", e.guess ? `'${e.guess}'?` : ""); sfx.huh(); return; }
+    hitChip(e.label);
+    const ms = e.at != null ? `${Math.round((e.at - e.t) * 1000)}ms` : "";
+    say(e.label + "!", ms);
+    if (e.label === "벧") {
+      P.mouth = "o"; P.mouthT = 0.35;
+      if (P.ground || P.coyote > 0) jump(e.loud); else P.buffered = { loud: e.loud, t: 0.15 };
+    } else if (e.label === "우" || e.label === "이") {
+      P.walk = e.label === "우" ? 1 : -1; P.face = P.walk; P.loud = e.loud; P.mouth = e.label === "우" ? "pucker" : "grin"; P.mouthT = 9;
+    } else if (e.label === "팍") {
+      P.dash = 0.22; P.mouth = "teeth"; P.mouthT = 0.4; sfx.bonk();
+      if (P.ground) P.vy = -260;
+    }
+  }
+  function jump(loud) {
+    P.vy = -(650 + 420 * loud); P.vx *= 1.1; P.ground = false; P.coyote = 0; P.squash = -0.6; sfx.jump(loud);
+    puff(P.x, GY, 5);
+  }
+  on((e) => {
+    if (mode !== "play" || keyboardOnly) return;
+    if (e.type === "onset") { P.squash = 0.7; if (P.mouthT < 0.1) { P.mouth = "o"; P.mouthT = 0.15; } }
+    else if (e.type === "sound") act(e);
+    else if (e.type === "hold") { if (P.walk) P.loud = P.loud * 0.8 + e.loud * 0.2; }
+    else if (e.type === "end") { if (P.walk) { P.walk = 0; P.mouthT = 0.2; } }
+  });
+
+  // keyboard stands in for the microphone
+  const keys = {};
+  addEventListener("keydown", (ev) => {
+    if (mode !== "play" || ev.repeat) return;
+    const k = ev.key, loud = ev.shiftKey ? 1 : 0.45;
+    if (k === "ArrowRight" || k === "ArrowLeft") { keys[k] = 1; P.squash = 0.6; act({ label: k === "ArrowRight" ? "우" : "이", loud }); }
+    else if (k === " " || k === "ArrowUp") { ev.preventDefault(); act({ label: "벧", loud }); }
+    else if (k === "x" || k === "X") act({ label: "팍", loud });
+  });
+  addEventListener("keyup", (ev) => {
+    if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) P.walk = 0; }
+  });
+
+  function solids() {
+    const out = [];
+    for (const [a, b] of LEVEL.ground) out.push({ x: a, y: GY, w: b - a, h: 400 });
+    for (const [a, b, h] of LEVEL.blocks) out.push({ x: a, y: GY - h, w: b - a, h });
+    for (const c of crates) if (!c.broken) out.push(c);
+    return out;
+  }
+  const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0", plank: false }); }
+  function planks(c) { for (let i = 0; i < 7; i++) parts.push({ x: c.x + 32, y: c.y + 32, vx: (Math.random() - 0.3) * 520 * P.face, vy: -200 - Math.random() * 420, r: 0, a: Math.random() * 6, va: (Math.random() - 0.5) * 18, life: 1.2, plank: true }); }
+
+  function step(dt) {
+    if (P.dead > 0) {
+      P.dead -= dt;
+      if (P.dead <= 0) { const cp = LEVEL.checkpoints[P.check]; Object.assign(P, { x: cp, y: GY - R - 40, vx: 0, vy: 0, walk: 0, dash: 0 }); }
+      return;
+    }
+    // walking follows the held sound; once it stops the blob keeps sliding a little, so "우~~~ 벧!" carries over a gap
+    if (P.walk) { const target = P.walk * (180 + 240 * P.loud); P.vx += (target - P.vx) * Math.min(1, dt * 7); }
+    else if (P.ground && P.dash <= 0) P.vx *= Math.pow(0.4, dt);
+    else P.vx *= Math.pow(0.7, dt);
+    if (P.dash > 0) { P.dash -= dt; P.vx = P.face * 640; }
+    P.vy += G * dt;
+    const box = () => ({ x: P.x - R, y: P.y - R, w: 2 * R, h: 2 * R });
+    const S = solids();
+    P.x += P.vx * dt;
+    for (const s of S) { const b = box(); if (!overlap(b, s)) continue;
+      if (s.vy !== undefined && P.dash > 0) { s.broken = true; planks(s); sfx.crack(); P.dash = 0; P.vx = -P.face * 160; P.vy = -300; P.squash = -0.5; continue; }   // one crate per 팍, and a bounce back
+      const lift = b.y + b.h - s.y;                     // nearly over the edge: step up onto it instead of stopping
+      if (s.vy === undefined && lift > 0 && lift < 22) { P.y = s.y - R; P.vy = Math.min(P.vy, 0); continue; }
+      if (b.x + b.w - s.x < s.x + s.w - b.x) P.x = s.x - R; else P.x = s.x + s.w + R; P.vx = 0; }   // out the nearer side
+    const wasGround = P.ground; P.ground = false;
+    P.y += P.vy * dt;
+    for (const s of S) { if (s.broken) continue; const b = box(); if (!overlap(b, s)) continue;
+      if (P.vy > 0) { P.y = s.y - R; if (!wasGround && P.vy > 500) { P.squash = 0.8; puff(P.x, P.y + R, 4); } P.vy = 0; P.ground = true; }
+      else if (P.vy < 0) { P.y = s.y + s.h + R; P.vy = 0; } }
+    P.coyote = P.ground ? 0.12 : Math.max(0, P.coyote - dt);
+    if (P.buffered) { P.buffered.t -= dt; if (P.ground) { jump(P.buffered.loud); P.buffered = 0; } else if (P.buffered.t <= 0) P.buffered = 0; }
+    // crates fall onto whatever is below them
+    for (const c of crates) { if (c.broken) continue; c.vy += G * dt; c.y += c.vy * dt;
+      for (const s of S) { if (s === c || s.broken) continue; if (overlap(c, s) && c.vy > 0) { c.y = s.y - c.h; c.vy = 0; } } }
+    for (let i = LEVEL.checkpoints.length - 1; i >= 0; i--) if (P.x > LEVEL.checkpoints[i] - 20) { P.check = Math.max(P.check, i); break; }
+    if (P.y > H + 160) { P.dead = 0.8; falls++; sfx.fall(); say("풉", "떨어졌다"); }
+    if (P.x > LEVEL.goal && !clearT) { clearT = performance.now(); sfx.win(); setTimeout(cleared, 700); }
+    P.squash += (0 - P.squash) * Math.min(1, dt * 10); P.wob = Math.max(0, P.wob - dt * 1.6);
+    if (P.mouthT > 0) { P.mouthT -= dt; if (P.mouthT <= 0) P.mouth = "smile"; }
+    for (const p of parts) { p.life -= dt; p.vy += (p.plank ? G : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
+    parts = parts.filter((p) => p.life > 0);
+    for (const b of bubbles) b.t += dt; bubbles = bubbles.filter((b) => b.t < 0.9);
+  }
+  function cleared() {
+    mode = "clear";
+    const sec = ((clearT - startT) / 1000).toFixed(1);
+    show(`<h1>클리어<em>!</em></h1><p class="act">${sec}초 · 추락 ${falls}번 · 소리 ${heard}번</p>
+      <p class="small">친구랑 같이 하는 버전은 다음 단계에서 붙일게요.</p>
+      <div class="row"><button class="go" id="b1" type="button">한 번 더</button><button id="b2" type="button">소리 다시 맞추기</button></div>`);
+    $("b1").onclick = startGame;
+    $("b2").onclick = () => (keyboardOnly ? title() : calibrate());
+  }
+  $("restart").onclick = () => { if (mode === "play") startGame(); };
+  $("recal").onclick = () => { if (keyboardOnly) return title(); mode = "calibrate"; calibrate(); };
+
+  // ---------- drawing ----------
+  const INK = "#1e1b2e";
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+    const s = Math.min(cv.height / H, cv.width / 480);   // a phone held upright still sees 480 units of the stage
+    view = { s, w: cv.width / s, oy: cv.height / s - H, dpr };
+  }
+  addEventListener("resize", resize); resize();
+  function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect ? cx.roundRect(x, y, w, h, r) : cx.rect(x, y, w, h); }
+  function drawBg(t) {
+    const top = -view.oy;
+    cx.fillStyle = "#9fe0ff"; cx.fillRect(camX, top, view.w, view.oy + H);
+    cx.fillStyle = "#c6edff"; cx.fillRect(camX, GY - 210, view.w, 80);
+    const span = 420 * 8;                               // clouds, slow
+    for (let i = 0; i < 8; i++) {
+      const x = ((i * 420 + (i * 137) % 200 - camX * 0.6) % span + span) % span - 420 + camX;
+      const y = top + 60 + ((i * 53) % 90);
+      cx.fillStyle = "#ffffff"; cx.strokeStyle = INK; cx.lineWidth = 3;
+      cx.beginPath(); cx.ellipse(x, y, 54, 22, 0, 0, 7); cx.ellipse(x + 40, y - 12, 36, 24, 0, 0, 7); cx.fill(); cx.stroke();
+    }
+    const hs = 520 * 7;                                 // hills
+    for (let i = 0; i < 7; i++) {
+      const x = ((i * 520 - camX * 0.4) % hs + hs) % hs - 520 + camX;
+      cx.fillStyle = i % 2 ? "#7fd6a0" : "#6cc98e"; cx.strokeStyle = INK; cx.lineWidth = 3;
+      cx.beginPath(); cx.ellipse(x, GY + 10, 260, 150 + (i % 3) * 30, 0, Math.PI, 0); cx.fill(); cx.stroke();
+    }
+  }
+  function drawWorld(t) {
+    for (const [a, b] of LEVEL.ground) {
+      cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4;
+      rr(a, GY, b - a, 300, 10); cx.fill(); cx.stroke();
+      cx.fillStyle = "#5cc46a"; rr(a - 4, GY - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
+      cx.fillStyle = "#b07438"; for (let x = a + 30; x < b - 20; x += 90) { cx.beginPath(); cx.ellipse(x, GY + 50 + (x % 40), 9, 6, 0, 0, 7); cx.fill(); }
+    }
+    for (const [a, b, h] of LEVEL.blocks) {
+      cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(a, GY - h, b - a, h + 6, 10); cx.fill(); cx.stroke();
+      cx.fillStyle = "#5cc46a"; rr(a - 4, GY - h - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
+    }
+    for (const [x, text] of LEVEL.signs) {
+      cx.fillStyle = "#8a5a2b"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(x - 4, GY - 70, 8, 70); cx.strokeRect(x - 4, GY - 70, 8, 70);
+      cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
+      cx.fillStyle = "#fffaf0"; rr(x - w / 2, GY - 118, w, 48, 10); cx.fill(); cx.stroke();
+      cx.fillStyle = INK; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText(text, x, GY - 93);
+    }
+    for (const c of crates) {
+      if (c.broken) continue;
+      cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(c.x, c.y, c.w, c.h, 6); cx.fill(); cx.stroke();
+      cx.lineWidth = 3; cx.beginPath(); cx.moveTo(c.x + 10, c.y + 10); cx.lineTo(c.x + c.w - 10, c.y + c.h - 10); cx.moveTo(c.x + c.w - 10, c.y + 10); cx.lineTo(c.x + 10, c.y + c.h - 10); cx.stroke();
+    }
+    const gx = LEVEL.goal;                               // flag
+    cx.fillStyle = "#fffaf0"; cx.strokeStyle = INK; cx.lineWidth = 4; cx.fillRect(gx - 5, GY - 190, 10, 190); cx.strokeRect(gx - 5, GY - 190, 10, 190);
+    cx.fillStyle = "#ffd23f"; cx.beginPath(); cx.moveTo(gx + 5, GY - 188);
+    for (let i = 0; i <= 8; i++) cx.lineTo(gx + 5 + i * 11, GY - 188 + Math.sin(t * 6 + i) * 5);
+    for (let i = 8; i >= 0; i--) cx.lineTo(gx + 5 + i * 11, GY - 128 + Math.sin(t * 6 + i) * 5);
+    cx.closePath(); cx.fill(); cx.stroke();
+    cx.fillStyle = INK; cx.font = "24px Jua, sans-serif"; cx.textAlign = "center"; cx.fillText("골!", gx + 50, GY - 156 + Math.sin(t * 6 + 4) * 4);
+  }
+  function drawBlob(t) {
+    if (P.dead > 0 && P.dead < 0.6) return;
+    const sq = P.squash, wob = Math.sin(t * 40) * P.wob * 0.25;
+    const sx = 1 + sq * 0.22 + wob, sy = 1 - sq * 0.22 - wob;
+    cx.save(); cx.translate(P.x, P.y + R * (1 - sy));
+    cx.scale(sx, sy);
+    cx.fillStyle = "#ff5d4f"; cx.strokeStyle = INK; cx.lineWidth = 4;
+    cx.beginPath(); cx.ellipse(0, 0, R + 2, R, 0, 0, 7); cx.fill(); cx.stroke();
+    cx.fillStyle = "rgba(255,255,255,.35)"; cx.beginPath(); cx.ellipse(-9, -12, 8, 5, -0.5, 0, 7); cx.fill();
+    const look = P.face * 3;                             // eyes
+    for (const ex of [-8, 9]) {
+      cx.fillStyle = "#fff"; cx.beginPath(); cx.ellipse(ex + look, -6, 8, 9, 0, 0, 7); cx.fill(); cx.stroke();
+      cx.fillStyle = INK; cx.beginPath(); cx.arc(ex + look * 1.6, -5 + (P.vy > 300 ? 2 : 0), 3.5, 0, 7); cx.fill();
+    }
+    cx.lineWidth = 3; cx.fillStyle = INK; const my = 10;  // mouth
+    cx.beginPath();
+    if (P.mouth === "o") { cx.ellipse(look, my, 6, 7, 0, 0, 7); cx.fill(); }
+    else if (P.mouth === "pucker") { cx.ellipse(look + 2, my, 4, 4, 0, 0, 7); cx.fill(); }
+    else if (P.mouth === "grin") { cx.moveTo(look - 11, my - 1); cx.quadraticCurveTo(look, my + 6, look + 11, my - 1); cx.stroke(); }
+    else if (P.mouth === "teeth") { cx.fillStyle = "#fff"; rr(look - 9, my - 4, 18, 9, 3); cx.fill(); cx.stroke(); cx.moveTo(look - 9, my); cx.lineTo(look + 9, my); cx.stroke(); }
+    else if (P.mouth === "wave") { cx.moveTo(look - 9, my); for (let i = 1; i <= 6; i++) cx.lineTo(look - 9 + i * 3, my + (i % 2 ? -3 : 3)); cx.stroke(); }
+    else { cx.moveTo(look - 7, my); cx.quadraticCurveTo(look, my + 6, look + 7, my); cx.stroke(); }
+    cx.restore();
+  }
+  function drawFx() {
+    for (const p of parts) {
+      cx.globalAlpha = Math.min(1, p.life * 2);
+      if (p.plank) { cx.save(); cx.translate(p.x, p.y); cx.rotate(p.a); cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(-16, -5, 32, 10); cx.strokeRect(-16, -5, 32, 10); cx.restore(); }
+      else { cx.fillStyle = p.color; cx.strokeStyle = INK; cx.lineWidth = 2; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); cx.stroke(); }
+    }
+    cx.globalAlpha = 1;
+    bubbles.forEach((b, i) => {
+      const k = Math.min(1, b.t * 8), y = P.y - R - 48 - i * 4 - b.t * 30;
+      cx.globalAlpha = b.t > 0.6 ? (0.9 - b.t) / 0.3 : 1;
+      cx.font = `${Math.round(34 * (0.7 + 0.3 * k))}px Jua, sans-serif`; cx.textAlign = "center"; cx.textBaseline = "middle";
+      const w = Math.max(64, cx.measureText(b.text).width + 30);
+      cx.fillStyle = "#fffaf0"; cx.strokeStyle = INK; cx.lineWidth = 3; rr(P.x - w / 2, y - 26, w, 48, 16); cx.fill(); cx.stroke();
+      cx.fillStyle = b.text === "?" || b.text === "풉" ? "#ff5d4f" : INK; cx.fillText(b.text, P.x, y - 1);
+      if (b.sub) { cx.font = "15px Jua, sans-serif"; cx.fillStyle = INK; cx.fillText(b.sub, P.x, y + 34); }
+      cx.globalAlpha = 1;
+    });
+  }
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.033, (now - last) / 1000); last = now;
+    if (mode === "play") step(dt);
+    if (P) {
+      const target = P.x - view.w * 0.36; camX += (target - camX) * Math.min(1, dt * 5);
+      cx.setTransform(view.s, 0, 0, view.s, -camX * view.s, view.oy * view.s);
+      drawBg(now / 1000); drawWorld(now / 1000); drawBlob(now / 1000); drawFx();
+    }
+    if (mode === "play") {
+      $("lvl").style.width = pct(lastDb) + "%"; $("thr").style.left = pct(onLevel()) + "%";
+      $("stat").textContent = `추락 ${falls} · ${((performance.now() - startT) / 1000).toFixed(1)}초${keyboardOnly ? " · 키보드" : ""}`;
+    }
+    requestAnimationFrame(loop);
+  }
+  resetStage();
+  requestAnimationFrame(loop);
+  title();
+  window.__uaak = { voices, playVoice, matcher, get detector() { return detector; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
+})();
