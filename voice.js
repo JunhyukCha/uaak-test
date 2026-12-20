@@ -9,7 +9,7 @@
   "use strict";
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
-    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, pre: 10,
+    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, pre: 10,
     stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
@@ -165,7 +165,7 @@
         const per = api.score(q, D), ls = Object.keys(per).sort((x, y) => per[x] - per[y]);
         if (!ls.length) return null;
         const l = ls[0], d1 = per[l], d2 = ls.length > 1 ? per[ls[1]] : 1e9, lim = api.limit(l, D);
-        return { l, d1, d2, lim, sure: d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok: d1 <= P.a * lim && d1 <= P.ratio * d2 };
+        return { l, d1, d2, lim, sure: d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok: (d1 <= P.a * lim && d1 <= P.ratio * d2) || (d1 <= P.aWide * lim && d1 <= P.rWide * d2) };
       },
     };
     return api;
@@ -280,6 +280,23 @@
       if (s.peak === undefined || k < s.k0 + nfOf(P.stages[0])) s.peak = Math.max(s.peak === undefined ? -99 : s.peak, frameDb(k));
       if ((s.decided === undefined || P.traceAll) && !recording) tryDecide(s, false);
       if (s.decided && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
+      // a new sound straight after the previous one (우~벧, 우~팍): its consonant makes a short dip, then a fresh attack
+      if (!recording && s.decided && s.decided !== "?" && bank.isLong(s.decided) && k - s.k0 > P.splitAfter) {   // only after a held 우~/이~
+        const e = frameDb(k);
+        if (s.top === undefined) s.top = e;
+        if (s.dipN >= 2 && e >= s.dipMin + P.reDb && e >= s.top - P.reNear) { split(k); return; }
+        if (e < s.top - P.dipDb) { s.dipN = (s.dipN || 0) + 1; s.dipMin = Math.min(s.dipMin === undefined ? 99 : s.dipMin, e); }
+        else { s.dipN = 0; s.dipMin = 99; s.top = Math.max(s.top, e); }
+      }
+    }
+    function split(k) {
+      const s = seg, end = (k - 1) / 100;
+      s.ended = true;
+      const finish = () => emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
+      if (s.decided === undefined) { s.done = finish; if (!s.pending) tryDecide(s, true); } else finish();
+      lastEndFrame = nextFrame;
+      seg = { k0: k - 1, fired: k / 100, noise: s.noise, stage: 0, low: 0, ended: false, trace: [], split: true };
+      emit({ type: "voice", t: (k - 1) / 100, at: k / 100, split: true });
     }
     function loudOf(db) { return Math.max(0, Math.min(1, (db - bank.refPeak() + 12) / 20)); }
     function tryDecide(s, force) {
