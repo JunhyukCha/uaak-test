@@ -290,7 +290,7 @@
     show(`<h2>소리 테스트</h2><p>하나씩 내 보세요. 맞는 칸에 불이 들어오면 성공!</p>
       <div class="test">${SOUNDS.map((s) => `<div id="t-${s.key}"><b>${s.key}</b><small>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button></div>`).join("")}</div>
       <p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-      <div class="row"><button class="go" id="b5" type="button">실전 테스트 (20번)</button></div>
+      <div class="row"><button class="go" id="b5" type="button">실전 테스트 (20번)</button><button class="judge-btn" id="jb" type="button">판정: ${judgeName}</button></div>
       <div class="row"><button id="b3" type="button">내 소리 모두 들려주기</button><button id="b4" type="button">진단 녹음 저장</button></div>
       <p class="small">인식이 이상하면: 소리 몇 번 내 본 뒤 진단 녹음 저장 → 그 파일을 Claude에게 첨부</p>
       <div class="row"><button class="go" id="b1" type="button">게임 시작</button><button id="b2" type="button">처음부터 다시 맞추기</button></div>`);
@@ -307,6 +307,7 @@
     $("b1").onclick = () => { off(); startGame(); };
     $("b2").onclick = () => { off(); calibrate(); };
     $("b5").onclick = () => { off(); drill(); };
+    $("jb").onclick = nextJudge;
   }
 
   // 실전 테스트: the game asks for a sound, you say it, it counts what it heard (gives real numbers for your mic and room)
@@ -489,6 +490,19 @@
     $("b2").onclick = () => (keyboardOnly ? title() : calibrate());
   }
   $("restart").onclick = () => { if (mode === "play") startGame(); };
+  // how readily a sound counts: 엄격 = fewer accidental commands from talking/coughing, 너그럽게 = fewer "?"
+  const JUDGE = { "엄격": [3.0, 0.8], "보통": [3.5, 0.87], "너그럽게": [5.0, 0.95] }, JUDGE_KEY = "uaak-judge";
+  function setJudge(name) {
+    if (!JUDGE[name]) name = "보통";
+    [Voice.P.aWide, Voice.P.rWide] = JUDGE[name];
+    try { localStorage.setItem(JUDGE_KEY, name); } catch (e) {}
+    document.querySelectorAll(".judge-btn, #judge").forEach((b) => { b.textContent = "판정: " + name; });
+    note({ ev: "judge", name });
+    return name;
+  }
+  let judgeName = setJudge((() => { try { return localStorage.getItem(JUDGE_KEY); } catch (e) { return null; } })() || "보통");
+  const nextJudge = () => { const ks = Object.keys(JUDGE); judgeName = setJudge(ks[(ks.indexOf(judgeName) + 1) % ks.length]); };
+  $("judge").onclick = nextJudge;
   $("diag").onclick = () => saveDiag();
   $("recal").onclick = () => { if (keyboardOnly) return title(); mode = "calibrate"; calibrate(); };
 
