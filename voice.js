@@ -7,10 +7,10 @@
 // Runs in the browser (window.Voice) and in Node (module.exports) for the tests.
 (function (root) {
   "use strict";
-  const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64;
+  const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
-    gate: 0.3, off: 0.25, hang: 3, rise: 6, pre: 10,
-    stages: [130, 200, 280], a: 0.7, ratio: 0.9, aSure: 0.55, rSure: 0.75, k: 1.5, kadd: 0.8,
+    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, pre: 10,
+    stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.6, ratio: 0.8, aSure: 1.0, rSure: 0.75, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
 
@@ -89,57 +89,79 @@
   const nfOf = (D) => Math.floor(D / 10) + 2;
 
   // ---------- the player's sounds ----------
+  // Each take keeps: t = MFCC frames from its start (for DTW), e = {D: fingerprint} from the trained model (optional).
+  // Distances are divided by how far apart the player's own takes of that sound are ("own spread"), so one rule fits all sounds.
   function createBank() {
-    const bank = {}; let lims = {};
+    const bank = {}; let spread = {};
+    const W = () => (P.metric === "emb" ? 0 : P.metric === "dtw" ? 1 : P.wDtw);
     const api = {
       bank,
-      add(label, tmpl, peak, learned) {
+      add(label, tmpl, peak, learned, embs) {
         const list = (bank[label] = bank[label] || []);
-        list.push({ t: tmpl, peak, learned: !!learned });
+        list.push({ t: tmpl, e: embs || null, peak, learned: !!learned });
         if (learned) { const ls = list.filter((x) => x.learned); if (ls.length > P.adaptMax) list.splice(list.indexOf(ls[0]), 1); }
       },
       clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; },
       labels: () => Object.keys(bank),
       refPeak() { const v = []; for (const k in bank) for (const x of bank[k]) if (x.peak != null) v.push(x.peak); return v.length ? v.reduce((a, b) => a + b) / v.length : -20; },
-      dist(q, tmpl, D) { const nf = nfOf(D); return dtwFree(tmpl.slice(0, nf + 4), q, Math.max(4, nf >> 1)); },
+      dtw(q, tmpl, D) { const nf = nfOf(D), t = tmpl.slice(0, nf + 4); return dtwFree(t, q, Math.min(t.length, Math.max(4, nf >> 1))); },
+      emb(qe, te) { let s = 0; for (let i = 0; i < qe.length; i++) s += qe[i] * te[i]; return 1 - s; },
+      // q = { c: MFCC frames (with P.pre frames before the start), e: fingerprint or null }
+      raw(q, x, D) {
+        const w = W(), out = {};
+        if (w > 0) out.dtw = api.dtw(q.c, x.t, D);
+        if (w < 1 && q.e && x.e && x.e[D]) out.emb = api.emb(q.e, x.e[D]);
+        return out;
+      },
+      mix(r, D) {      // distances on one scale for all sounds: divided by the average own spread of all the player's sounds
+        const w = W(), g = (spread[D] && spread[D]._g) || { dtw: 5, emb: 0.3 };
+        if (w > 0 && w < 1 && r.emb !== undefined) return w * r.dtw / g.dtw + (1 - w) * r.emb / g.emb;
+        if (w === 0 && r.emb !== undefined) return r.emb / g.emb;
+        return r.dtw / g.dtw;
+      },
+      limit(l, D) {    // this sound's own spread on that scale
+        const sp = spread[D] && spread[D][l];
+        return sp ? api.mix(sp, D) : 1;
+      },
       score(q, D, skip) {         // per label: mean of the two closest takes
         const per = {};
         for (const l in bank) {
           const ds = [];
-          bank[l].forEach((x, i) => { if (!(skip && skip[0] === l && skip[1] === i)) ds.push(api.dist(q, x.t, D)); });
+          bank[l].forEach((x, i) => { if (!(skip && skip[0] === l && skip[1] === i)) ds.push(api.mix(api.raw(q, x, D), D)); });
           if (!ds.length) continue;
           ds.sort((a, b) => a - b); per[l] = ds.length > 1 ? (ds[0] + ds[1]) / 2 : ds[0];
         }
         return per;
       },
-      selfQuery(tmpl, D) { const nf = nfOf(D), pad = []; for (let i = 0; i < P.pre; i++) pad.push(tmpl[0]); return pad.concat(tmpl.slice(0, nf)); },
-      // acceptance line per sound and stage, from how alike the player's own takes are; plus takes that look like another sound
+      selfQuery(x, D) { const nf = nfOf(D), pad = []; for (let i = 0; i < P.pre; i++) pad.push(x.t[0]); return { c: pad.concat(x.t.slice(0, nf)), e: x.e ? x.e[D] : null }; },
+      // own spread per sound and stage, plus takes that look more like another of the player's sounds
       tune() {
-        lims = {}; const confused = [];
+        spread = {}; const confused = [];
         for (const D of P.stages) {
-          lims[D] = {};
+          spread[D] = {};
           for (const l in bank) {
-            const ds = [];
-            bank[l].forEach((a, i) => bank[l].forEach((b, j) => { if (i !== j) ds.push(api.dist(api.selfQuery(a.t, D), b.t, D)); }));
-            lims[D][l] = (ds.length ? ds.reduce((x, y) => x + y) / ds.length : 5) * P.k + P.kadd;
+            const dd = [], de = [];
+            bank[l].forEach((a, i) => bank[l].forEach((b, j) => { if (i === j) return; const r = api.raw(api.selfQuery(a, D), b, D); if (isFinite(r.dtw)) dd.push(r.dtw); if (isFinite(r.emb)) de.push(r.emb); }));
+            const avg = (v, d) => (v.length ? v.reduce((x, y) => x + y) / v.length : d);
+            spread[D][l] = { dtw: Math.max(0.5, avg(dd, 5) + P.kaddN), emb: Math.max(0.02, avg(de, 0.3) + P.kaddE) };
           }
+          const ls = Object.keys(spread[D]);
+          spread[D]._g = { dtw: ls.reduce((x, l) => x + spread[D][l].dtw, 0) / Math.max(1, ls.length), emb: ls.reduce((x, l) => x + spread[D][l].emb, 0) / Math.max(1, ls.length) };
         }
         const D = P.stages[1];
         for (const l in bank) bank[l].forEach((a, i) => {
-          const per = api.score(api.selfQuery(a.t, D), D, [l, i]);
+          const per = api.score(api.selfQuery(a, D), D, [l, i]);
           const best = Object.keys(per).sort((x, y) => per[x] - per[y])[0];
           if (best && best !== l) confused.push({ label: l, as: best, take: i });
         });
-        return { confused, lims };
+        return { confused, spread };
       },
-      get lims() { return lims; }, set lims(v) { lims = v; },
-      decide(q, D, last) {
+      get lims() { return spread; }, set lims(v) { spread = v; },
+      judge(q, D) {
         const per = api.score(q, D), ls = Object.keys(per).sort((x, y) => per[x] - per[y]);
         if (!ls.length) return null;
-        const l = ls[0], d1 = per[l], d2 = ls.length > 1 ? per[ls[1]] : 1e9, lim = (lims[D] && lims[D][l]) || 1e9;
-        const sure = d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok = d1 <= P.a * lim && d1 <= P.ratio * d2;
-        if (!sure && !last) return null;
-        return { label: sure || ok ? l : "?", guess: l, d1, d2, lim, sure };
+        const l = ls[0], d1 = per[l], d2 = ls.length > 1 ? per[ls[1]] : 1e9, lim = api.limit(l, D);
+        return { l, d1, d2, lim, sure: d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok: d1 <= P.a * lim && d1 <= P.ratio * d2 };
       },
     };
     return api;
@@ -148,7 +170,7 @@
   // ---------- microphone stream -> events ----------
   // vad: async (Float32Array(576), state) => [prob, state]
   function createEngine(opts) {
-    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, bank = opts.bank || createBank();
+    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, embedRun = opts.embed || null, bank = opts.bank || createBank();
     // resampling to 16 kHz: low-pass, then read at fractional positions
     const step = rate / SR, taps = [];
     if (rate !== SR) {
@@ -164,7 +186,7 @@
     let nextFrame = 0, nextChunk = 0, ctx = new Float32Array(CTX), state = null, busy = false;
     const probs = [];                              // VAD prob per chunk (recent)
     let seg = null, lastEnd = -1, recording = null, closed = false;
-    let floorDb = -70;
+    let floorDb = -70, early = 0, lastEarly = -99; const waiters = [];
     const frame = (k) => frames[k - k0Base];
 
     function pushSample16(v) { x16[n16 % BUF] = v; n16++; }
@@ -193,7 +215,12 @@
         const db = 10 * Math.log10(e / WIN + 1e-12);
         floorDb = db < floorDb ? floorDb * 0.7 + db * 0.3 : floorDb + 0.01;
         emit({ type: "level", db, floor: floorDb });
+        if (!seg && !recording) {
+          early = db > floorDb + P.earlyDb ? early + 1 : 0;
+          if (early === 2 && nextFrame - lastEarly > 30) { lastEarly = nextFrame; emit({ type: "onset", early: true, t: (nextFrame - 2) / 100 }); }
+        }
         onFrame(nextFrame - 1, db);
+        for (let i = waiters.length - 1; i >= 0; i--) if (nextFrame >= waiters[i].need) { const w = waiters[i]; waiters.splice(i, 1); w.run(); }
       }
     }
     function pct(arr, q) { const s = Array.from(arr).sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; }
@@ -209,42 +236,68 @@
     }
     function frameDb(k) { let s = 0; for (const v of frame(k)) s += v; return 10 * Math.log10(s + 1e-12); }
     function query(s, D) {
-      const nf = nfOf(D), a = Math.max(k0Base, s.k0 - P.pre), out = [];
-      for (let k = a; k < s.k0 + nf; k++) out.push(frame(k));
+      const nf = nfOf(D), a = Math.max(k0Base, s.k0 - P.pre), b = Math.min(nextFrame, s.k0 + nf), out = [];
+      for (let k = a; k < b; k++) out.push(frame(k));
       return cep(out, s.noise);
+    }
+    function embInput(s, D) {           // what the fingerprint model reads: log mel without the room sound, from 30 ms before the start
+      const nf = nfOf(D), a = Math.max(k0Base, s.k0 - 3), b = Math.min(nextFrame, s.k0 + nf), L = Math.min(EMB_T, b - a);
+      const x = new Float32Array(EMB_T * NMEL), m = new Float32Array(EMB_T); let sum = 0;
+      for (let i = 0; i < L; i++) { const mp = frame(a + i); for (let j = 0; j < NMEL; j++) { const v = Math.log(Math.max(mp[j] - 2 * s.noise[j], 0.05 * s.noise[j]) + 1e-10); x[i * NMEL + j] = v; sum += v; } m[i] = 1; }
+      const mean = sum / Math.max(1, L * NMEL);
+      for (let i = 0; i < L * NMEL; i++) x[i] = (x[i] - mean) / 3;
+      return [x, m];
+    }
+    async function features(s, D) {
+      const c = query(s, D);
+      let e = null;
+      if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); }
+      return { c, e };
     }
     function onFrame(k, db) {
       const s = seg;
       if (!s) return;
       if (s.peak === undefined || k < s.k0 + nfOf(P.stages[0])) s.peak = Math.max(s.peak === undefined ? -99 : s.peak, frameDb(k));
-      if (s.decided === undefined && !recording) tryDecide(false);
-      else if (s.decided && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
+      if ((s.decided === undefined || P.traceAll) && !recording) tryDecide(s, false);
+      if (s.decided && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
     }
     function loudOf(db) { return Math.max(0, Math.min(1, (db - bank.refPeak() + 12) / 20)); }
-    function tryDecide(force) {
-      const s = seg;
-      while (s.stage < P.stages.length) {
-        const D = P.stages[s.stage], nf = nfOf(D);
-        if (nextFrame < s.k0 + nf) { if (!force) return; }
-        const last = force || s.stage === P.stages.length - 1;
-        const r = bank.decide(query(s, D), D, last);
-        if (r) {
-          s.decided = r.label; s.sure = r.sure;
-          emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: r.label, guess: r.guess, d: r.d1, second: r.d2, lim: r.lim, sure: r.sure, stage: s.stage, loud: loudOf(s.peak) });
-          return;
+    function tryDecide(s, force) {
+      if (!s || s.pending || (s.decided !== undefined && !P.traceAll) || s.stage >= P.stages.length) return;
+      const D = P.stages[s.stage], nf = nfOf(D);
+      if (nextFrame < s.k0 + nf && !force && !s.ended) return;
+      s.pending = true;
+      const p = features(s, D).then((q) => {
+        s.pending = false;
+        const r = bank.judge(q, D);
+        const last = force || s.ended || s.stage === P.stages.length - 1;
+        if (r) s.trace.push({ D, l: r.l, d1: r.d1, d2: r.d2, lim: r.lim });
+        if (s.decided === undefined && r && (r.sure || last)) {
+          s.decided = r.ok || r.sure ? r.l : "?"; s.sure = r.sure;
+          emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak) });
         }
         s.stage++;
-      }
+        if (s.stage < P.stages.length && (s.decided === undefined || P.traceAll)) tryDecide(s, force);
+        else if (s.ended && s.done) s.done();
+      });
+      s.wait = p;
     }
     function onChunk(c, p) {
       probs.push(p);
       if (!seg) {
         if (p > P.gate && c > lastEnd) {
           const fired = ((c + 1) * CHUNK) / SR, kf = Math.min(Math.floor(fired * 100), nextFrame - 1), noise = localFloor(kf);
+          // walk back to where the sound began: while it stays within 20 dB of its own peak so far (one-frame dips allowed)
+          let R = -99; for (let j = Math.max(k0Base, kf - 30); j <= kf; j++) R = Math.max(R, rise(j, noise));
+          const thr = Math.max(P.rise, R - P.drop);
           let k = kf;
-          while (k > k0Base && kf - k < 30 && rise(k - 1, noise) > P.rise) k--;
-          seg = { k0: k, fired, noise, stage: 0, low: 0, ended: false };
-          if (!recording) emit({ type: "onset", t: k / 100, at: fired });
+          while (k > k0Base + 1 && kf - k < 30) {
+            if (rise(k - 1, noise) > thr) k--;
+            else if (k > k0Base + 2 && rise(k - 2, noise) > thr) k -= 2;
+            else break;
+          }
+          seg = { k0: k, fired, noise, stage: 0, low: 0, ended: false, trace: [] };
+          if (!recording) emit({ type: "voice", t: k / 100, at: fired });
           for (let j = k; j < nextFrame; j++) onFrame(j);
         }
         return;
@@ -253,19 +306,25 @@
       if (seg.low >= P.hang) {
         const s = seg, end = ((c + 1 - P.hang) * CHUNK) / SR;
         s.ended = true;
-        const take = () => {
+        const take = async () => {
           const tm = [], last = Math.min(nextFrame, s.k0 + P.tmplFrames);
           for (let k = s.k0; k < last; k++) tm.push(frame(k));
           let peak = -99; for (let k = s.k0; k < Math.min(nextFrame, Math.ceil(end * 100)); k++) peak = Math.max(peak, frameDb(k));
           let nf = 0; for (const v of s.noise) nf += v;
-          return { tmpl: cep(tm, s.noise), t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf) };
+          let embs = null;
+          if (embedRun) { embs = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); } }
+          return { tmpl: cep(tm, s.noise), embs, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf) };
         };
         if (recording) {
-          const cb = recording; recording = null; cb(take());
+          const cb = recording; recording = null;
+          const need = s.k0 + P.tmplFrames;
+          if (nextFrame >= need) take().then(cb); else waiters.push({ need, run: () => take().then(cb) });
         } else {
-          if (s.decided === undefined) tryDecide(true);
-          emit({ type: "end", t: end, dur: end - s.k0 / 100 });
-          if (P.adapt && s.sure && s.decided && s.decided !== "?") { const r = take(); bank.add(s.decided, r.tmpl, r.peak, true); bank.tune(); }
+          const finish = () => {
+            emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
+          };
+          if (s.decided === undefined || (P.traceAll && s.stage < P.stages.length)) { s.done = finish; if (!s.pending) tryDecide(s, true); }
+          else finish();
         }
         seg = null; lastEnd = c;
       }
@@ -292,17 +351,29 @@
     };
   }
 
+  // onnxruntime-web runs one model call at a time: every call goes through this queue
+  let ortQ = Promise.resolve();
+  function serial(fn) { const r = ortQ.then(fn); ortQ = r.catch(() => {}); return r; }
+
   // Silero VAD v5 through onnxruntime (web or node)
   async function loadVad(ort, modelUrlOrBytes) {
     const sess = await ort.InferenceSession.create(modelUrlOrBytes, { executionProviders: ["wasm"] });
     const sr = new ort.Tensor("int64", BigInt64Array.from([BigInt(SR)]), []);
     return async (inp, state) => {
       const st = state || new ort.Tensor("float32", new Float32Array(2 * 128), [2, 1, 128]);
-      const out = await sess.run({ input: new ort.Tensor("float32", inp, [1, inp.length]), state: st, sr });
+      const out = await serial(() => sess.run({ input: new ort.Tensor("float32", inp, [1, inp.length]), state: st, sr }));
       return [out.output.data[0], out.stateN];
     };
   }
 
-  const api = { createEngine, createBank, loadVad, P, nfOf };
+  async function loadEmbed(ort, modelUrlOrBytes) {
+    const sess = await ort.InferenceSession.create(modelUrlOrBytes, { executionProviders: ["wasm"] });
+    return async (x, m) => {
+      const out = await serial(() => sess.run({ x: new ort.Tensor("float32", x, [1, EMB_T, NMEL]), m: new ort.Tensor("float32", m, [1, EMB_T]) }));
+      return Float32Array.from(out.e.data);
+    };
+  }
+
+  const api = { createEngine, createBank, loadVad, loadEmbed, P, nfOf };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Voice = api;
 })(typeof window !== "undefined" ? window : globalThis);

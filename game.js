@@ -8,11 +8,13 @@
     { key: "이", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true },
     { key: "팍", act: "박치기", hint: "짧고 세게! 상자를 부숴요.", long: false },
   ];
-  const TAKES = 3, STORE = "uaak-cal-v2", VOICE_STORE = "uaak-voice-v2";
+  const TAKES = 3, STORE = "uaak-cal-v3", VOICE_STORE = "uaak-voice-v3";
 
   // ---------- microphone -> sound events ----------
   const bank = Voice.createBank();
-  let actx = null, engine = null, vad = null, micOn = false, ring = null, ringN = 0;
+  let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
+  let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
+  const NOISY_DB = -50;              // room louder than this (2 s average) -> noise removal on
   const subs = new Set();
   const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
   const diag = { rate: 0, buf: null, n: 0, log: [], settings: null };
@@ -31,11 +33,13 @@
     if (vad) return vad;
     ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
     vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
+    if (Voice.P.metric !== "dtw") embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
     return vad;
   }
   async function startMic() {
     if (micOn) return;
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!actx) { try { actx = new AC({ latencyHint: "interactive", sampleRate: 48000 }); } catch (e) { actx = new AC({ latencyHint: "interactive" }); } }
     actx.resume();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("no mic"), { name: "NoMic" });
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
@@ -44,18 +48,36 @@
     const src = actx.createMediaStreamSource(stream);
     const proc = actx.createScriptProcessor(512, 1, 1);
     const mute = actx.createGain(); mute.gain.value = 0;
-    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, bank, onEvent: emit });
+    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed, bank, onEvent: emit });
     ring = new Float32Array(Math.round(actx.sampleRate * 8)); ringN = 0;
     diag.rate = actx.sampleRate; diag.buf = new Int16Array(Math.round(actx.sampleRate * 120)); diag.n = 0;
     proc.onaudioprocess = (ev) => {
       const x = ev.inputBuffer.getChannelData(0), D = diag.buf;
       for (let i = 0; i < x.length; i++) { ring[(ringN + i) % ring.length] = x[i]; D[(ringN + i) % D.length] = Math.max(-32768, Math.min(32767, x[i] * 32767)); }
       ringN += x.length; diag.n = ringN;
-      engine.push(x);
+      if (!denoise || !rnState) { engine.push(x); return; }
+      for (let i = 0; i < x.length; i++) {          // RNNoise works on 10 ms frames of 48 kHz audio
+        rnBuf[rnN++] = x[i] * 32768;
+        if (rnN === 480) { rnState.processFrame(rnBuf); const y = new Float32Array(480); for (let k = 0; k < 480; k++) y[k] = rnBuf[k] / 32768; engine.push(y); rnN = 0; }
+      }
     };
     src.connect(proc); proc.connect(mute); mute.connect(actx.destination);
     window.__keepMic = [stream, src, proc, mute];
     micOn = true;
+  }
+  async function setDenoise(on) {       // RNNoise (BSD-3) for noisy rooms only: in a quiet room it shaves off the start of sounds
+    if (on && !rnState && actx && actx.sampleRate === 48000) {
+      try { const { Rnnoise } = await import(new URL("lib/rnnoise.js", location.href).href); rnState = (await Rnnoise.load()).createDenoiseState(); }
+      catch (e) { note({ ev: "rnnoise-failed", msg: String(e && e.message || e) }); }
+    }
+    denoise = !!(on && rnState); note({ ev: "denoise", on: denoise });
+    return denoise;
+  }
+  function roomDb(sec) {                // average loudness of the last sec seconds of raw mic sound
+    if (!ring || !ringN) return -99;
+    const n = Math.min(ringN, Math.round(sec * actx.sampleRate), ring.length); let s = 0;
+    for (let i = 0; i < n; i++) { const v = ring[(ringN - n + i) % ring.length]; s += v * v; }
+    return 10 * Math.log10(s / n + 1e-12);
   }
   const onLevel = () => Math.max(floorDb + 16, -52);
   const pct = (db) => Math.max(0, Math.min(100, (db + 70) / 60 * 100));
@@ -222,7 +244,10 @@
     return new Promise((done) => {
       show(`<h2>2초만 조용히!</h2><p>방 안의 기본 소음을 재고 있어요.</p><div class="bar"><i id="lb"></i></div>`);
       levelBar("lb");
-      setTimeout(done, 2000);              // the engine listens to the room meanwhile
+      setTimeout(async () => {             // the engine listens to the room meanwhile
+        const db = roomDb(1.5); note({ ev: "room", db: +db.toFixed(1) });
+        if (await setDenoise(db > NOISY_DB)) { $("msg").textContent = "방이 조금 시끄러워서 소음 제거를 켰어요."; setTimeout(done, 900); } else done();
+      }, 2000);
     });
   }
   function check(s, r) {
@@ -250,7 +275,7 @@
         note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err });
         if (err) { $("msg").textContent = err; return next(); }
         const kept = "";
-        bank.add(s.key, r.tmpl, r.peak); voices[s.key].push(cut(r)); got++;
+        bank.add(s.key, r.tmpl, r.peak, false, r.embs); voices[s.key].push(cut(r)); got++;
         dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
         if (got >= TAKES) setTimeout(done, kept ? 1400 : 450); else next();
       });
@@ -281,15 +306,17 @@
   function save() {
     try {
       const out = {};
-      for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)) }));
-      localStorage.setItem(STORE, JSON.stringify({ bank: out }));
+      for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)),
+        e: x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Array.from(v, (u) => Math.round(u * 10000) / 10000)])) : null }));
+      localStorage.setItem(STORE, JSON.stringify({ bank: out, denoise }));
     } catch (e) { /* private mode: calibrate each time */ }
   }
   function load() { try { const d = JSON.parse(localStorage.getItem(STORE)); return d && d.bank ? d : null; } catch (e) { return null; } }
   function restore() {
     const d = load(); if (!d) return false;
     bank.clear();
-    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak));
+    setDenoise(!!d.denoise);
+    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null));
     bank.tune();
     return SOUNDS.every((s) => bank.bank[s.key] && bank.bank[s.key].length);
   }
