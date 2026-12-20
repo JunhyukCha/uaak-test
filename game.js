@@ -246,7 +246,7 @@
       levelBar("lb");
       setTimeout(async () => {             // the engine listens to the room meanwhile
         const db = roomDb(1.5); note({ ev: "room", db: +db.toFixed(1) });
-        if (await setDenoise(db > NOISY_DB)) { $("msg").textContent = "방이 조금 시끄러워서 소음 제거를 켰어요."; setTimeout(done, 900); } else done();
+        if (await setDenoise(db > NOISY_DB)) { show(`<h2>소음 제거 켬</h2><p>방이 조금 시끄러워서 소음 제거를 켰어요.</p>`); setTimeout(done, 1200); } else done();
       }, 2000);
     });
   }
