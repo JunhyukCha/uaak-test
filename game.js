@@ -278,7 +278,7 @@
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
         misses = 0;
         const kept = "";
-        bank.add(s.key, r.tmpl, r.peak, false, r.embs); voices[s.key].push(cut(r)); got++;
+        bank.add(s.key, r.tmpl, r.peak, false, r.embs, r.dur); voices[s.key].push(cut(r)); got++;
         dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
         if (got >= TAKES) setTimeout(done, kept ? 1400 : 450); else next();
       });
@@ -309,7 +309,7 @@
   function save() {
     try {
       const out = {};
-      for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)),
+      for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, dur: x.dur, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)),
         e: x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Array.from(v, (u) => Math.round(u * 10000) / 10000)])) : null }));
       localStorage.setItem(STORE, JSON.stringify({ bank: out, denoise }));
     } catch (e) { /* private mode: calibrate each time */ }
@@ -319,7 +319,7 @@
     const d = load(); if (!d) return false;
     bank.clear();
     setDenoise(false);
-    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null));
+    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null, x.dur));
     bank.tune();
     return SOUNDS.every((s) => bank.bank[s.key] && bank.bank[s.key].length);
   }

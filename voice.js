@@ -9,8 +9,8 @@
   "use strict";
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
-    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, pre: 10,
-    stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.6, ratio: 0.8, aSure: 1.0, rSure: 0.75, kaddN: 0.5, kaddE: 0.02, traceAll: false,
+    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, pre: 10,
+    stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
 
@@ -96,13 +96,17 @@
     const W = () => (P.metric === "emb" ? 0 : P.metric === "dtw" ? 1 : P.wDtw);
     const api = {
       bank,
-      add(label, tmpl, peak, learned, embs) {
+      add(label, tmpl, peak, learned, embs, dur) {
         const list = (bank[label] = bank[label] || []);
-        list.push({ t: tmpl, e: embs || null, peak, learned: !!learned });
+        list.push({ t: tmpl, e: embs || null, peak, learned: !!learned, dur: dur == null ? null : dur });
         if (learned) { const ls = list.filter((x) => x.learned); if (ls.length > P.adaptMax) list.splice(list.indexOf(ls[0]), 1); }
       },
       clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; },
       labels: () => Object.keys(bank),
+      isLong(label) {          // a sound the player calibrated as a held one (우~ 이~): it walks as long as it lasts
+        const d = (bank[label] || []).map((x) => x.dur).filter((v) => v != null).sort((a, b) => a - b);
+        return d.length ? d[d.length >> 1] >= P.longDur : false;
+      },
       refPeak() { const v = []; for (const k in bank) for (const x of bank[k]) if (x.peak != null) v.push(x.peak); return v.length ? v.reduce((a, b) => a + b) / v.length : -20; },
       dtw(q, tmpl, D) { const nf = nfOf(D), t = tmpl.slice(0, nf + 4); return dtwFree(t, q, Math.min(t.length, Math.max(4, nf >> 1))); },
       emb(qe, te) { let s = 0; for (let i = 0; i < qe.length; i++) s += qe[i] * te[i]; return 1 - s; },
@@ -186,7 +190,7 @@
     let nextFrame = 0, nextChunk = 0, ctx = new Float32Array(CTX), state = null, busy = false;
     const probs = [];                              // VAD prob per chunk (recent)
     let seg = null, lastEnd = -1, recording = null, closed = false;
-    let floorDb = -70, early = 0, lastEarly = -99; const waiters = [];
+    let floorDb = -70, early = 0, lastEarly = -99, quietChunks = 0; const waiters = [];
     const frame = (k) => frames[k - k0Base];
 
     function pushSample16(v) { x16[n16 % BUF] = v; n16++; }
@@ -307,9 +311,12 @@
       let loud = -99;
       for (let k = Math.max(seg.k0, Math.floor((c * CHUNK) / HOP)); k < Math.min(nextFrame, Math.floor(((c + 1) * CHUNK) / HOP) + 1); k++) loud = Math.max(loud, rise(k, seg.noise));
       seg.peakRise = Math.max(seg.peakRise || -99, loud);
-      const byLoud = p < P.off && loud > Math.max(P.keepDb, seg.peakRise - P.holdDrop);   // still near its own level, not a fading tail
+      // a held sound that was already recognised as a held one (우~ 이~) keeps going while it is clearly above the room;
+      // anything else must also stay near its own level (so a fading tail does not swallow the next command)
+      const held = seg.decided && seg.decided !== "?" && bank.isLong(seg.decided);
+      const byLoud = p < P.off && loud > (held ? P.keepDb : Math.max(P.keepDb, seg.peakRise - P.holdDrop));
       seg.loudOnly = byLoud ? (seg.loudOnly || 0) + 1 : 0;
-      seg.low = p < P.off && (!byLoud || seg.loudOnly > P.loudMax) ? seg.low + 1 : 0;
+      seg.low = p < P.off && (!byLoud || seg.loudOnly > (held ? P.heldMax : P.loudMax)) ? seg.low + 1 : 0;
       if (seg.low >= P.hang) {
         const s = seg, end = ((c + 1 - P.hang) * CHUNK) / SR;
         s.ended = true;
@@ -343,6 +350,10 @@
         inp.set(ctx, 0); for (let i = 0; i < CHUNK; i++) inp[CTX + i] = x16[(a + i) % BUF];
         ctx = inp.slice(CHUNK, CHUNK + CTX);
         const [p, st] = await vadRun(inp, state); state = st;
+        // Silero keeps a memory and, hearing the same short sounds over and over, slowly decides they are not speech.
+        // After a short quiet gap (no sound going on) it starts fresh, so the 20th 우 counts like the first.
+        quietChunks = p < P.resetBelow && !seg ? quietChunks + 1 : 0;
+        if (quietChunks >= P.resetAfter) { state = null; quietChunks = 0; }
         onChunk(nextChunk, p); nextChunk++;
       }
     }
