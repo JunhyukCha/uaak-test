@@ -215,6 +215,7 @@
         const mp = new Float64Array(NMEL);
         for (let m = 0; m < NMEL; m++) { let s = 0; const row = FB[m]; for (let k = 0; k < row.length; k++) if (row[k]) s += row[k] * pw[k]; mp[m] = s; }
         frames.push(mp); nextFrame++;
+        trackRoom(mp);
         if (frames.length > P.keepFrames) { frames.shift(); k0Base++; }
         const db = 10 * Math.log10(e / WIN + 1e-12);
         floorDb = db < floorDb ? floorDb * 0.7 + db * 0.3 : floorDb + 0.01;
@@ -228,6 +229,21 @@
       }
     }
     function pct(arr, q) { const s = Array.from(arr).sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; }
+    // room sound per band from the last ~0.8 s of frames when no sound was going on (and not just after one),
+    // so a previous command never counts as "room" (frames with digital silence are skipped)
+    const quiet = []; let lastEndFrame = -99;
+    function trackRoom(mp) {
+      if (seg || nextFrame - lastEndFrame < 15) return;
+      let e = 0; for (let m = 0; m < NMEL; m++) e += mp[m];
+      if (e < 1e-12) return;
+      quiet.push(mp); if (quiet.length > 80) quiet.shift();
+    }
+    function roomNow(kf) {
+      if (quiet.length < 12) return localFloor(kf);
+      const noise = new Float64Array(NMEL);
+      for (let m = 0; m < NMEL; m++) noise[m] = pct(quiet.map((f) => f[m]), 0.3) + 1e-10;
+      return noise;
+    }
     function localFloor(kf) {             // room sound before the voice: 30th percentile per band, 0.7..0.3 s back
       const a = Math.max(k0Base, kf - 70), b = Math.max(a + 5, kf - 30), noise = new Float64Array(NMEL);
       for (let m = 0; m < NMEL; m++) { const v = []; for (let k = a; k < Math.min(b, nextFrame); k++) v.push(frame(k)[m]); noise[m] = (v.length ? pct(v, 0.3) : 1e-9) + 1e-10; }
@@ -290,7 +306,7 @@
       probs.push(p);
       if (!seg) {
         if (p > P.gate && c > lastEnd) {
-          const fired = ((c + 1) * CHUNK) / SR, kf = Math.min(Math.floor(fired * 100), nextFrame - 1), noise = localFloor(kf);
+          const fired = ((c + 1) * CHUNK) / SR, kf = Math.min(Math.floor(fired * 100), nextFrame - 1), noise = roomNow(kf);
           // walk back to where the sound began: while it stays within 20 dB of its own peak so far (one-frame dips allowed)
           let R = -99; for (let j = Math.max(k0Base, kf - 30); j <= kf; j++) R = Math.max(R, rise(j, noise));
           const thr = Math.max(P.rise, R - P.drop);
@@ -301,6 +317,7 @@
             else break;
           }
           seg = { k0: k, fired, noise, stage: 0, low: 0, ended: false, trace: [] };
+          if (opts.debugSeg) opts.debugSeg(seg);
           if (!recording) emit({ type: "voice", t: k / 100, at: fired });
           for (let j = k; j < nextFrame; j++) onFrame(j);
         }
@@ -340,7 +357,7 @@
           if (s.decided === undefined || (P.traceAll && s.stage < P.stages.length)) { s.done = finish; if (!s.pending) tryDecide(s, true); }
           else finish();
         }
-        seg = null; lastEnd = c;
+        seg = null; lastEnd = c; lastEndFrame = nextFrame;
       }
     }
     let queue = Promise.resolve();

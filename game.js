@@ -290,6 +290,7 @@
     show(`<h2>소리 테스트</h2><p>하나씩 내 보세요. 맞는 칸에 불이 들어오면 성공!</p>
       <div class="test">${SOUNDS.map((s) => `<div id="t-${s.key}"><b>${s.key}</b><small>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button></div>`).join("")}</div>
       <p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
+      <div class="row"><button class="go" id="b5" type="button">실전 테스트 (20번)</button></div>
       <div class="row"><button id="b3" type="button">내 소리 모두 들려주기</button><button id="b4" type="button">진단 녹음 저장</button></div>
       <p class="small">인식이 이상하면: 소리 몇 번 내 본 뒤 진단 녹음 저장 → 그 파일을 Claude에게 첨부</p>
       <div class="row"><button class="go" id="b1" type="button">게임 시작</button><button id="b2" type="button">처음부터 다시 맞추기</button></div>`);
@@ -305,6 +306,40 @@
     });
     $("b1").onclick = () => { off(); startGame(); };
     $("b2").onclick = () => { off(); calibrate(); };
+    $("b5").onclick = () => { off(); drill(); };
+  }
+
+  // 실전 테스트: the game asks for a sound, you say it, it counts what it heard (gives real numbers for your mic and room)
+  async function drill() {
+    const N = 5, order = SOUNDS.flatMap((s) => Array(N).fill(s.key));
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    const res = [];
+    for (let i = 0; i < order.length; i++) {
+      const k = order[i], s = SOUNDS.find((x) => x.key === k);
+      show(`<p class="small">실전 테스트 ${i + 1} / ${order.length} · 게임할 때처럼 빠르게</p><div class="big">${k}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div>
+        <div class="bar"><i id="lb"></i><u id="lt"></u></div><p class="msg" id="msg">&nbsp;</p><div class="row"><button id="stop" type="button">그만</button></div>`);
+      levelBar("lb", "lt");
+      let stopped = false; $("stop").onclick = () => { stopped = true; };
+      note({ ev: "ask", key: k, t: engine ? +engine.time.toFixed(3) : 0 });
+      const e = await new Promise((done) => {
+        const t = setTimeout(() => { off(); done(null); }, 3000), off = on((ev) => { if (ev.type === "sound") { clearTimeout(t); off(); done(ev); } });
+      });
+      const r = { key: k, got: e ? e.label : "-", guess: e ? e.guess : "", ms: e ? Math.round((e.at - e.t) * 1000) : null };
+      res.push(r); note({ ev: "result", ...r });
+      $("msg").textContent = r.got === k ? `✓ ${r.ms}ms` : r.got === "-" ? "✗ 못 들었어요" : r.got === "?" ? `✗ 모르는 소리 ('${r.guess}'와 제일 비슷)` : `✗ '${r.got}'로 들었어요`;
+      await new Promise((d) => setTimeout(d, 650));
+      if (stopped) break;
+    }
+    const ok = res.filter((r) => r.got === r.key), ms = ok.map((r) => r.ms).sort((a, b) => a - b);
+    const per = SOUNDS.map((s) => { const a = res.filter((r) => r.key === s.key); return `${s.key} ${a.filter((r) => r.got === s.key).length}/${a.length}`; }).join(" · ");
+    note({ ev: "drill", right: ok.length, n: res.length });
+    show(`<h2>실전 테스트 결과</h2><div class="big">${ok.length} / ${res.length}</div>
+      <p>${per}</p><p class="small">틀림 ${res.filter((r) => r.got !== r.key && r.got !== "?" && r.got !== "-").length} · 모르는 소리 ${res.filter((r) => r.got === "?").length} · 못 들음 ${res.filter((r) => r.got === "-").length}${ms.length ? ` · 판별 중간값 ${ms[ms.length >> 1]}ms` : ""}</p>
+      <p class="small">이 결과 파일을 Claude에게 보내면 어디서 틀렸는지 바로 볼 수 있어요.</p>
+      <div class="row"><button class="go" id="b4" type="button">결과 파일 저장</button></div>
+      <div class="row"><button id="b5" type="button">한 번 더</button><button id="b1" type="button">게임 시작</button><button id="b2" type="button">소리 다시 맞추기</button></div>`);
+    $("b4").onclick = () => saveDiag();
+    $("b5").onclick = drill; $("b1").onclick = startGame; $("b2").onclick = calibrate;
   }
   function save() {
     try {
