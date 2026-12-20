@@ -14,7 +14,7 @@
   const bank = Voice.createBank();
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
-  const NOISY_DB = -50;              // room louder than this (2 s average) -> noise removal on
+  const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
   const subs = new Set();
   const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
   const diag = { rate: 0, buf: null, n: 0, log: [], settings: null };
@@ -186,6 +186,7 @@
       const f = $(fillId), u = $(thrId);
       if (!f) return;
       f.style.width = pct(lastDb) + "%"; if (u) u.style.left = pct(onLevel()) + "%";
+      f.style.background = engine && engine.inVoice ? "" : "#b9b3a8";   // green only while the game hears a voice going on
       barTimer = requestAnimationFrame(tick);
     };
     tick();
@@ -253,7 +254,7 @@
   function check(s, r) {
     if (r.peak - r.floor < 12) return "조금 더 크게!";
     if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
-    if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~`;
+    if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
     if (r.dur > 3) return "너무 길어요. 한 번 더!";
     return "";
@@ -265,7 +266,8 @@
       show(`<p class="small">${i + 1} / ${SOUNDS.length} · 따라 해 보세요 (${TAKES}번)</p>
         <div class="big" id="big">${s.key}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div><p>${s.hint}</p>
         <div class="dots">${"<span></span>".repeat(TAKES)}</div><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-        <p class="msg" id="msg"></p><div class="row"><button id="redo" type="button">이 소리 처음부터</button></div>`);
+        <p class="msg" id="msg"></p><div class="row"><button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
+      $("dg").onclick = () => { saveDiag(); $("msg").textContent = "진단 파일을 저장했어요."; };
       levelBar("lb", "lt");
       let got = 0, misses = 0;
       voices[s.key] = [];
@@ -273,7 +275,8 @@
       const next = () => engine.record((r) => {
         const err = check(s, r);
         note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err });
-        if (err) { $("msg").textContent = err; return next(); }
+        if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
+        misses = 0;
         const kept = "";
         bank.add(s.key, r.tmpl, r.peak, false, r.embs); voices[s.key].push(cut(r)); got++;
         dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
@@ -315,7 +318,7 @@
   function restore() {
     const d = load(); if (!d) return false;
     bank.clear();
-    setDenoise(!!d.denoise);
+    setDenoise(false);
     for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null));
     bank.tune();
     return SOUNDS.every((s) => bank.bank[s.key] && bank.bank[s.key].length);

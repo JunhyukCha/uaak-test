@@ -9,7 +9,7 @@
   "use strict";
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
-    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, pre: 10,
+    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, pre: 10,
     stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.6, ratio: 0.8, aSure: 1.0, rSure: 0.75, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
@@ -302,7 +302,14 @@
         }
         return;
       }
-      seg.low = p < P.off ? seg.low + 1 : 0;
+      // the sound goes on while the voice detector says so OR it is still clearly louder than the room
+      // (a long held 우~ / 이~ can look less "speech-like" to the detector after a while)
+      let loud = -99;
+      for (let k = Math.max(seg.k0, Math.floor((c * CHUNK) / HOP)); k < Math.min(nextFrame, Math.floor(((c + 1) * CHUNK) / HOP) + 1); k++) loud = Math.max(loud, rise(k, seg.noise));
+      seg.peakRise = Math.max(seg.peakRise || -99, loud);
+      const byLoud = p < P.off && loud > Math.max(P.keepDb, seg.peakRise - P.holdDrop);   // still near its own level, not a fading tail
+      seg.loudOnly = byLoud ? (seg.loudOnly || 0) + 1 : 0;
+      seg.low = p < P.off && (!byLoud || seg.loudOnly > P.loudMax) ? seg.low + 1 : 0;
       if (seg.low >= P.hang) {
         const s = seg, end = ((c + 1 - P.hang) * CHUNK) / SR;
         s.ended = true;
@@ -345,6 +352,7 @@
       record(cb) { recording = cb; },
       cancelRecord() { recording = null; },
       get recording() { return !!recording; },
+      get inVoice() { return !!seg; },
       get floor() { return floorDb; },
       get time() { return n16 / SR; },
       close() { closed = true; },
