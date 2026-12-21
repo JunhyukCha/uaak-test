@@ -328,7 +328,7 @@
   let phon = null, phonLoading = null;
   const PHON_THR = -1.3;   // per written phone: how far from what the recognizer heard
   function loadPhonModel() {
-    if (!phonLoading) phonLoading = fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got, total) => prep(`준비 중… 발음 확인 모델 ${Math.round(got / 1e6)}${total ? "/" + Math.round(total / 1e6) : ""}MB`))
+    if (!phonLoading) phonLoading = fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got) => prep(`준비 중… 발음 확인 모델 ${Math.min(99, Math.round((got / 70.7e6) * 100))}%`))   // 70.7 MB unpacked (the server may send it compressed)
       .then((bytes) => Phon.loadPhon(ort, bytes)).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
     return phonLoading;
   }
