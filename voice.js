@@ -10,7 +10,7 @@
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
-    stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
+    stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
 
@@ -315,8 +315,9 @@
       if (s.peak === undefined || k < s.k0 + nfOf(P.stages[0])) s.peak = Math.max(s.peak === undefined ? -99 : s.peak, frameDb(k));
       if ((s.decided === undefined || P.traceAll) && !recording) tryDecide(s, false);
       if (s.decided && s.decided !== "-" && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
+      if (!recording && bank.preset && s.decided !== undefined && presetSplit(s, k)) return;
       // a new sound straight after the previous one (우~벧, 우~팍): its consonant makes a short dip, then a fresh attack
-      if (!recording && s.decided && s.decided !== "?" && bank.isLong(s.decided) && k - s.k0 > P.splitAfter) {   // only after a held 우~/이~
+      if (!recording && !bank.preset && s.decided && s.decided !== "?" && bank.isLong(s.decided) && k - s.k0 > P.splitAfter) {   // only after a held 우~/이~
         const e = frameDb(k);
         if (s.top === undefined) s.top = e;
         if (s.dipN >= 2 && e >= s.dipMin + P.reDb && e >= s.top - P.reNear) { split(k); return; }
@@ -324,8 +325,54 @@
         else { s.dipN = 0; s.dipMin = 99; s.top = Math.max(s.top, e); }
       }
     }
-    function split(k) {
+    // preset mode: sounds said one after another with no pause (우~이~우~, 우~팍, 벧이~, 팍팍).
+    // Cut where the loudness dips and comes back, or where the sound's shape (cepstrum) changes a lot while staying loud
+    // (우 -> 이 has no dip). The part after the cut is judged again: the same held sound (or nothing) just carries on.
+    const cepCache = new Map();
+    function cepAt(k, noise) {
+      let v = cepCache.get(k);
+      if (!v) { v = cep([frame(k)], noise)[0]; cepCache.set(k, v); if (cepCache.size > 400) cepCache.delete(cepCache.keys().next().value); }
+      return v;
+    }
+    function novelty(c, noise) {          // distance between the mean shape of the 60 ms before c and the 60 ms from c
+      const L = P.novL, a = new Float64Array(12), b = new Float64Array(12);
+      for (let i = 0; i < L; i++) { const x = cepAt(c - L + i, noise), y = cepAt(c + i, noise); for (let j = 0; j < 12; j++) { a[j] += x[j] / L; b[j] += y[j] / L; } }
+      let d = 0; for (let j = 0; j < 12; j++) d += (a[j] - b[j]) ** 2; return Math.sqrt(d);
+    }
+    function presetSplit(s, k) {
+      const label = s.carry || s.decided, long = bank.isLong(label);
+      if (k - s.k0 < (s.cont ? P.splitAfterShort : long ? P.splitAfter : P.splitAfterShort) || (s.lastCut && k - s.lastCut < P.splitGap)) return false;
+      const top = s.peakRise !== undefined ? s.peakRise : (s.prevTop || 20);
+      // a) dip then a fresh attack
+      const e = frameDb(k);
+      if (s.top === undefined) s.top = e;
+      // (a quiet 우 right after a loud 팍 counts too: it only has to climb out of the dip and be clearly above the room)
+      if (s.dipN >= 2 && e >= s.dipMin + P.reDb && rise(k, s.noise) > Math.max(P.keepDb, top - P.reDrop)) { split(Math.max(s.dipK + 1, k - 6), false, true); return true; }
+      if (e < s.top - P.dipDb) { s.dipN = (s.dipN || 0) + 1; if (e < (s.dipMin === undefined ? 99 : s.dipMin)) { s.dipMin = e; s.dipK = k; } }
+      else { s.dipN = 0; s.dipMin = 99; s.top = Math.max(s.top, e); }
+      // b) the shape changes while it stays loud (look 60 ms ahead, cut at a peak of change)
+      const L = P.novL, c = k - L;
+      if (c - L < s.k0 + (long && !s.cont ? P.novMin : P.novMinShort)) return false;
+      let loudLow = 99; for (let j = c - L; j < c + L; j++) loudLow = Math.min(loudLow, rise(j, s.noise));
+      s.nov = s.nov || {}; s.nov[c] = loudLow > Math.max(P.keepDb, top - P.novDrop) ? novelty(c, s.noise) : 0;   // not in a fading tail
+      const p0 = s.nov[c - 2], p1 = s.nov[c - 1], p2 = s.nov[c];
+      if (p1 !== undefined && p0 !== undefined && p1 >= P.novThr && p1 >= p0 && p1 > p2) { split(c - 1 + P.cutShift, true); return true; }
+      return false;
+    }
+    function split(k, byShape, exact) {
       const s = seg, end = (k - 1) / 100;
+      if (bank.preset) {                    // the earlier sound's end waits until we know what the new part is
+        s.ended = true;
+        const finish = () => emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
+        const prev = { label: s.carry || s.decided, finish, done: false, k0: s.k0 };
+        if (s.decided === undefined) { s.done = finish; if (!s.pending) tryDecide(s, true); prev.done = true; }
+        lastEndFrame = nextFrame;
+        const k0 = byShape || exact ? k : k - 1;
+        seg = { k0, fired: Math.max(k, nextFrame) / 100, noise: s.noise, stage: 0, low: 0, ended: false, trace: [], split: true, prev, lastCut: k, maxP: 0, prevTop: s.peakRise };
+        emit({ type: "voice", t: k0 / 100, at: nextFrame / 100, split: true });
+        for (let j = k0; j < nextFrame; j++) if (seg) onFrame(j);
+        return;
+      }
       s.ended = true;
       const finish = () => emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
       if (s.decided === undefined) { s.done = finish; if (!s.pending) tryDecide(s, true); } else finish();
@@ -346,13 +393,31 @@
         if (r && bank.preset && !bank.isLong(r.l) && (s.maxP || 0) < P.gate) { r.ok = false; r.sure = false; r.hint = false; }
         const last = force || s.ended || s.stage === P.stages.length - 1;
         if (r) s.trace.push({ D, l: r.l, d1: r.d1, d2: r.d2, lim: r.lim, inter: r.inter });
-        if (s.decided === undefined && r && (r.sure || last)) {
+        if (s.decided === undefined && r && (r.sure || last) && s.prev) {
+          const pv = s.prev;
+          // a cut part must be a real sound: long enough above the room, and clearer than a fresh sound needs to be
+          // (word endings like the t of "eight" are short bursts)
+          let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
+          const need = pv.label === "-" || pv.label === "?" ? P.pSure : P.pOkCut;
+          const v = (r.ok || r.sure) && 1 - r.d1 >= need && loudN >= P.cutMinLoud ? r.l : "-";
+          emit({ type: "cut", t: s.k0 / 100, l: r.l, p: 1 - r.d1, none: r.none, prev: pv.label, stage: s.stage });
+          const sameShort = !bank.isLong(pv.label) && v === pv.label && s.k0 - pv.k0 < P.sameShortGap;   // the tail of one 팍 is not a second 팍
+          if (sameShort) { s.decided = "-"; if (!pv.done) { pv.done = true; pv.finish(); } }
+          else if (bank.isLong(pv.label) && (v === pv.label || v === "-")) {     // the same held sound goes on (or a wobble in it): no new command
+            s.decided = pv.label; s.carry = pv.label; s.cont = true;
+          } else {
+            if (!pv.done) { pv.done = true; pv.finish(); }
+            s.decided = v; s.sure = r.sure;
+            if (v !== "-") { bank.notePeak(s.peak); emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: v, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), split: true }); }
+          }
+        } else if (s.decided === undefined && r && (r.sure || last)) {
           s.decided = r.ok || r.sure ? r.l : "?"; s.sure = r.sure;
           if (bank.preset && s.decided !== "?") bank.notePeak(s.peak);
           if (bank.preset && s.decided === "?" && !r.hint) s.decided = "-";   // clearly not one of the four: stay quiet
           if (s.decided !== "-") emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak) });
         }
         s.stage++;
+        if (s.decided === undefined && s.stage >= P.stages.length && s.prev && !s.prev.done) { s.prev.done = true; s.prev.finish(); }
         if (s.stage < P.stages.length && (s.decided === undefined || P.traceAll)) tryDecide(s, force);
         else if (s.ended && s.done) s.done();
       });
