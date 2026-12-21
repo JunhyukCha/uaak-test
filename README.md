@@ -2,14 +2,25 @@
 
 이상한 소리로 조종하는 협동 바보 게임의 혼자 하기 시험판.
 
-- 게임이 정해 주는 소리 4개(벧 점프, 우~ 오른쪽, 이~ 왼쪽, 팍 박치기)를 3번씩 따라 하면 그 소리로 캐릭터가 움직여요.
-- 내 소리끼리 너무 비슷하면 그 소리만 다시 해 달라고 해요. 언어와 상관없이 동작해요.
-- 테스트 화면에서 내가 녹음한 소리를 다시 들어 볼 수 있어요.
+- 게임이 정해 주는 소리 4개(벧 점프, 우~ 오른쪽, 이~ 왼쪽, 팍 박치기)를 따라 하면 그 소리로 캐릭터가 움직여요. **보정 없이 바로** 돼요.
+- 처음 화면에서 소리마다 예시를 들어 볼 수 있어요(생성 음성).
+- 예전 방식(내 소리를 3번씩 녹음해서 맞추기)도 그대로 남아 있어요.
 - 소리 인식은 전부 브라우저 안에서 해요. 녹음한 소리는 이 기기의 브라우저에만 저장돼요.
 
 마이크는 https 주소나 PC 크롬에서만 열려요.
 
 ## 소리 인식 (voice.js)
+
+### 보정 없이 (기본)
+- `lib/preset.onnx`: 이 4개 소리만 알아듣도록 학습한 전용 모델. 0.13 / 0.2 / 0.28초 시점마다 "우·이·팍·벧·아님" 다섯 가지 확률을 냄
+  - 학습 소리: [ElevenLabs](https://elevenlabs.io) 음성 40개(한국어·영어·일본어·스페인어·중국어·포르투갈어·힌디어·독일어, 남녀·나이 섞음)로 만든 약 1,100개 + 실제 사람 녹음(Speech Commands "bed", MSWC 인도네시아어 "pak")
+  - "아님" 쪽: 8개 언어 약 13만 개 단어 녹음, 웃음·감탄사, 생활 소음(ESC-50 중 시험에 쓰지 않는 27종)
+  - 몸통은 아래 fingerprint 모델에서 시작해 아주 조금만 바꿈(실제 사람 목소리에 강한 성질을 지키려고)
+- 판정 스위치(엄격/보통/너그럽게)는 받아들이는 확률 기준을 바꿈
+- 짧은 팍/벧은 목소리 감지기도 "목소리"라고 할 때만 받음(문 두드림·박수 같은 소리 걸러냄)
+- 길게 끄는 우~/이~는 목소리 감지기가 약하게 반응해도 방 소리보다 확실히 크면 들음
+
+### 내 목소리로 보정 (예전 방식)
 
 - 목소리 시작·끝: [Silero VAD](https://github.com/snakers4/silero-vad) v5 (MIT), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT)로 브라우저에서 실행
 - 시작 시점: 소리 자체의 최고 크기 기준으로 되짚어 찾기 (10 ms 단위)
@@ -20,4 +31,4 @@
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 - 한 번 낸 소리는 끝날 때까지 명령 하나
 
-`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `fingerprint.onnx`, `rnnoise.js`.
+`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리).

@@ -9,8 +9,8 @@
   "use strict";
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
-    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, pre: 10,
-    stages: [130, 200, 280], metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
+    gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
+    stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
   };
 
@@ -123,6 +123,15 @@
         if (w === 0 && r.emb !== undefined) return r.emb / g.emb;
         return r.dtw / g.dtw;
       },
+      mixRaw(r, D) { return api.mix(r, D); },
+      inter(D) {               // typical distance between two DIFFERENT sounds of this player (median), on the common scale
+        const sp = spread[D]; if (!sp) return 3;
+        if (sp._inter === undefined) {
+          const v = []; for (const l1 in bank) for (const l2 in bank) if (l1 !== l2) bank[l1].forEach((a) => bank[l2].forEach((b) => { const m = api.mix(api.raw(api.selfQuery(a, D), b, D), D); if (isFinite(m)) v.push(m); }));
+          v.sort((x, y) => x - y); sp._inter = v.length ? v[v.length >> 1] : 3;
+        }
+        return sp._inter;
+      },
       limit(l, D) {    // this sound's own spread on that scale
         const sp = spread[D] && spread[D][l];
         return sp ? api.mix(sp, D) : 1;
@@ -164,8 +173,34 @@
       judge(q, D) {
         const per = api.score(q, D), ls = Object.keys(per).sort((x, y) => per[x] - per[y]);
         if (!ls.length) return null;
-        const l = ls[0], d1 = per[l], d2 = ls.length > 1 ? per[ls[1]] : 1e9, lim = api.limit(l, D);
-        return { l, d1, d2, lim, sure: d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok: (d1 <= P.a * lim && d1 <= P.ratio * d2) || (d1 <= P.aWide * lim && d1 <= P.rWide * d2) };
+        const l = ls[0], d1 = per[l], d2 = ls.length > 1 ? per[ls[1]] : 1e9, lim = api.limit(l, D), inter = api.inter(D);
+        if (P.rule === "between") return { l, d1, d2, lim, inter, sure: d1 <= P.bSure * inter && d1 <= P.rSure * d2, ok: d1 <= P.bOk * inter && d1 <= P.bRatio * d2 };
+        return { l, d1, d2, lim, inter, sure: d1 <= P.aSure * lim && d1 <= P.rSure * d2, ok: (d1 <= P.a * lim && d1 <= P.ratio * d2) || (d1 <= P.aWide * lim && d1 <= P.rWide * d2) };
+      },
+    };
+    return api;
+  }
+
+  // ---------- preset sounds, no calibration ----------
+  // A model trained on these four sounds from many people and languages gives 5 probabilities (4 sounds + "none").
+  // Same interface as createBank, so the engine does not care which one it gets. q.e = the probabilities.
+  function createPresetBank(names, longNames) {
+    const peaks = [];
+    const api = {
+      bank: {}, preset: true,
+      add() {}, clear() {}, tune() { return { confused: [], spread: {} }; },
+      labels: () => names.slice(),
+      isLong: (label) => longNames.includes(label),
+      notePeak(p) { if (p != null && isFinite(p)) { peaks.push(p); if (peaks.length > 12) peaks.shift(); } },
+      refPeak() { if (!peaks.length) return -20; const v = peaks.slice().sort((a, b) => a - b); return v[v.length >> 1]; },
+      get lims() { return {}; }, set lims(v) {},
+      judge(q, D) {
+        const p = q.e; if (!p || p.length < names.length) return null;
+        const order = names.map((_, i) => i).sort((a, b) => p[b] - p[a]);
+        const i1 = order[0], p1 = p[i1], p2 = order.length > 1 ? p[order[1]] : 0, none = p[names.length] || 0;
+        const okThr = P.pOk, sureThr = P.pSure;
+        return { l: names[i1], d1: 1 - p1, d2: 1 - p2, lim: 1 - okThr, inter: none, p: p1, none,
+          sure: p1 >= sureThr && p1 - p2 >= 0.3, ok: p1 >= okThr && p1 - p2 >= P.pGap, hint: p1 >= P.pHint };
       },
     };
     return api;
@@ -279,7 +314,7 @@
       if (!s) return;
       if (s.peak === undefined || k < s.k0 + nfOf(P.stages[0])) s.peak = Math.max(s.peak === undefined ? -99 : s.peak, frameDb(k));
       if ((s.decided === undefined || P.traceAll) && !recording) tryDecide(s, false);
-      if (s.decided && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
+      if (s.decided && s.decided !== "-" && !s.ended && !recording) emit({ type: "hold", t: k / 100, loud: loudOf(frameDb(k)) });
       // a new sound straight after the previous one (우~벧, 우~팍): its consonant makes a short dip, then a fresh attack
       if (!recording && s.decided && s.decided !== "?" && bank.isLong(s.decided) && k - s.k0 > P.splitAfter) {   // only after a held 우~/이~
         const e = frameDb(k);
@@ -307,11 +342,15 @@
       const p = features(s, D).then((q) => {
         s.pending = false;
         const r = bank.judge(q, D);
+        // preset mode: a short 팍/벧 must also sound like a voice to the voice detector (knocks, claps, cans do not)
+        if (r && bank.preset && !bank.isLong(r.l) && (s.maxP || 0) < P.gate) { r.ok = false; r.sure = false; r.hint = false; }
         const last = force || s.ended || s.stage === P.stages.length - 1;
-        if (r) s.trace.push({ D, l: r.l, d1: r.d1, d2: r.d2, lim: r.lim });
+        if (r) s.trace.push({ D, l: r.l, d1: r.d1, d2: r.d2, lim: r.lim, inter: r.inter });
         if (s.decided === undefined && r && (r.sure || last)) {
           s.decided = r.ok || r.sure ? r.l : "?"; s.sure = r.sure;
-          emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak) });
+          if (bank.preset && s.decided !== "?") bank.notePeak(s.peak);
+          if (bank.preset && s.decided === "?" && !r.hint) s.decided = "-";   // clearly not one of the four: stay quiet
+          if (s.decided !== "-") emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak) });
         }
         s.stage++;
         if (s.stage < P.stages.length && (s.decided === undefined || P.traceAll)) tryDecide(s, force);
@@ -322,7 +361,15 @@
     function onChunk(c, p) {
       probs.push(p);
       if (!seg) {
-        if (p > P.gate && c > lastEnd) {
+        let trig = p > P.gate && c > lastEnd;
+        // preset mode: a held vowel (이~ 우~) can look "not speech" to the voice detector (prob 0.2) although it is
+        // clearly louder than the room; the sound model itself says "none" for noises, so let those through too
+        if (!trig && bank.preset && p > P.gateLow && c > lastEnd) {
+          const kf = Math.min(Math.floor(((c + 1) * CHUNK) / HOP), nextFrame - 1), noise = roomNow(kf);
+          let R = -99; for (let j = Math.max(k0Base, kf - 3); j <= kf; j++) R = Math.max(R, rise(j, noise));
+          trig = R >= P.riseTrig;
+        }
+        if (trig) {
           const fired = ((c + 1) * CHUNK) / SR, kf = Math.min(Math.floor(fired * 100), nextFrame - 1), noise = roomNow(kf);
           // walk back to where the sound began: while it stays within 20 dB of its own peak so far (one-frame dips allowed)
           let R = -99; for (let j = Math.max(k0Base, kf - 30); j <= kf; j++) R = Math.max(R, rise(j, noise));
@@ -333,13 +380,14 @@
             else if (k > k0Base + 2 && rise(k - 2, noise) > thr) k -= 2;
             else break;
           }
-          seg = { k0: k, fired, noise, stage: 0, low: 0, ended: false, trace: [] };
+          seg = { k0: k, fired, noise, stage: 0, low: 0, ended: false, trace: [], maxP: p };
           if (opts.debugSeg) opts.debugSeg(seg);
           if (!recording) emit({ type: "voice", t: k / 100, at: fired });
           for (let j = k; j < nextFrame; j++) onFrame(j);
         }
         return;
       }
+      seg.maxP = Math.max(seg.maxP || 0, p);
       // the sound goes on while the voice detector says so OR it is still clearly louder than the room
       // (a long held 우~ / 이~ can look less "speech-like" to the detector after a while)
       let loud = -99;
@@ -427,6 +475,6 @@
     };
   }
 
-  const api = { createEngine, createBank, loadVad, loadEmbed, P, nfOf };
+  const api = { createEngine, createBank, createPresetBank, loadVad, loadEmbed, P, nfOf };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Voice = api;
 })(typeof window !== "undefined" ? window : globalThis);
