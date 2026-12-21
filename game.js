@@ -18,8 +18,33 @@
     SOUNDS.forEach((s, i) => { s.key = clean(ws[i]); s.rom = s.key && window.Phon ? Phon.toIPA(s.key).ipa : ""; });
     LONG.length = 0; SOUNDS.forEach((s) => { if (s.long && s.key) LONG.push(s.key); });
   }
-  function savedWords() { try { const w = JSON.parse(localStorage.getItem(WORD_STORE)); return Array.isArray(w) ? w : null; } catch (e) { return null; } }
-  setWords(savedWords() || []);
+  function savedWords() { try { const w = JSON.parse(localStorage.getItem(WORD_STORE)); return Array.isArray(w) && w.length === 4 && w.every(Boolean) ? w : null; } catch (e) { return null; } }
+  // 100 sounds: 40 that can be held (walking goes on while the sound goes on), 60 short ones (jump, headbutt)
+  const HOLD = ["우~", "이~", "아~", "오~", "에~", "으~", "야~", "요~", "유~", "와~", "워~", "냐~", "뇨~", "뮤~", "메~", "모~", "무~", "미~", "마~", "나~",
+    "노~", "누~", "니~", "라~", "로~", "루~", "리~", "히~", "호~", "후~", "하~", "우와~", "오오~", "에이~", "아이~", "이야~", "음~", "흠~", "응~", "오우~"];
+  const SHORT = ["벧", "팍", "퐁", "뿅", "빵", "퍽", "킥", "콕", "탁", "툭", "펑", "쾅", "짠", "딱", "똑", "쿵", "팡", "빡", "뽁", "붐",
+    "짝", "톡", "픽", "칙", "착", "척", "뻥", "깡", "꽥", "헉", "앗", "엇", "옥", "욱", "익", "악", "벱", "밥", "빕", "봅",
+    "텍", "펙", "캅", "갑", "덥", "큭", "핫", "훅", "슉", "쉭", "쓱", "휙", "콩", "뿡", "삥", "땡", "뎅", "팅", "탕", "핑"];
+  // four that are easy to tell apart: phones far enough from each other, and the two held ones on different vowels
+  const GROUP = ["pb", "tdʔ", "kgʔ", "aɐɑʌ", "eɛæə", "iɪj", "uʊɯw", "oɔ", "sɕʃ", "lɾɹr", "nŋm", "h"], VGROUP = ["iɪeɛæ", "aɐɑʌə", "uʊɯoɔ"];
+  const grp = (c, G) => G.findIndex((g) => g.includes(c));
+  const phonesOf = (w) => [...Phon.toIPA(w).ipa].filter((c) => !"ʰː".includes(c));
+  function soundDist(a, b) {
+    const x = phonesOf(a), y = phonesOf(b); let D = Array.from({ length: y.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= x.length; i++) { const E = [i]; for (let j = 1; j <= y.length; j++) { const gx = grp(x[i - 1], GROUP), s = x[i - 1] === y[j - 1] ? 0 : gx >= 0 && gx === grp(y[j - 1], GROUP) ? 0.5 : 1; E.push(Math.min(D[j] + 1, E[j - 1] + 1, D[j - 1] + s)); } D = E; }
+    return D[y.length] / Math.max(x.length, y.length, 1);
+  }
+  const firstVowel = (w) => phonesOf(w).find((c) => VGROUP.join("").includes(c)) || "";
+  function easyToTell(ws) {
+    for (let i = 0; i < ws.length; i++) for (let j = i + 1; j < ws.length; j++) if (soundDist(ws[i], ws[j]) < 0.6) return false;
+    return grp(firstVowel(ws[1]), VGROUP) !== grp(firstVowel(ws[2]), VGROUP);
+  }
+  const shuffled = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  function pickWords() {      // [jump, right, left, headbutt]
+    for (let k = 0; k < 500; k++) { const L = shuffled(HOLD).slice(0, 2), S = shuffled(SHORT).slice(0, 2), ws = [S[0], L[0], L[1], S[1]]; if (easyToTell(ws)) return ws; }
+    return ["벧", "우~", "이~", "팍"];
+  }
+  setWords(savedWords() || pickWords());
   const actionOf = (label) => (SOUNDS.find((s) => s.key === label) || SOUNDS.find((s) => s.id === label) || {}).id;
 
   // ---------- microphone -> sound events ----------
@@ -224,14 +249,15 @@
   const pop = (id) => { const el = $(id); if (!el) return; el.classList.add("pop"); setTimeout(() => el.classList.remove("pop"), 120); };
 
   function title(msg) {
-    const d = load(), saved = d && SOUNDS.every((s) => s.key && d.bank[s.key] && d.bank[s.key].length) ? d : null;
+    const d = load();
     mode = "title"; $("hud").hidden = true;
     show(`<h1>우아악<em>벧</em></h1><p>이상한 소리로 조종하는 바보 게임 · 시험판</p>
-      <p class="small">동작마다 낼 소리를 직접 정하세요. 아무 말이나 돼요(한글이면 발음이 자동으로 나와요).<br>정한 다음 소리마다 3번씩 따라 하면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
+      <p class="small">소리 100개 중에서 동작마다 하나씩 뽑았어요. 마음에 안 들면 다시 뽑거나 직접 고쳐도 돼요.<br>소리마다 3번씩 따라 하면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
       <div class="words" style="display:grid;grid-template-columns:auto 1fr;gap:.4em .6em;align-items:center;max-width:420px;margin:0 auto">${SOUNDS.map((s, i) => `<label for="w${i}" style="text-align:right">${s.act}${s.long ? "<small> (길게)</small>" : ""}</label>
         <div style="text-align:left"><input id="w${i}" type="text" value="${s.key}" placeholder="예: ${s.ex}" autocomplete="off" maxlength="20" style="font-size:1.15em;padding:.25em .5em;border-radius:10px;border:2px solid #1e1b2e;width:min(48vw,200px)"> <small id="wi${i}"></small></div>`).join("")}</div>
       <p class="msg" id="werr"></p>
-      <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
+      <div class="row"><button id="roll" type="button">🎲 다시 뽑기</button></div>
+      <div class="row"><button class="go" id="b2" type="button">따라하기로 시작</button><button id="b7" type="button" hidden>따라하기 다시</button></div>
       <div class="row"><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
       <p class="small kb">마이크가 없으면 키보드로도 돼요: → 오른쪽, ← 왼쪽, 스페이스 점프(Shift는 크게), X 박치기 <button id="b3" type="button">키보드로 하기</button></p>
@@ -247,16 +273,20 @@
       if (new Set(ip).size < ip.length) return "발음이 똑같은 소리가 있어요. 다르게 해 주세요.";
       return "";
     };
-    SOUNDS.forEach((_, i) => ($("w" + i).oninput = () => { ipa(); $("werr").textContent = ""; }));
-    ipa();
+    // a follow-along saved for exactly these words can be used again
+    const savedFor = (ws) => d && ws.every((w) => w && d.bank[w] && d.bank[w].length);
+    const buttons = () => { const s = savedFor(read()); $("b2").textContent = s ? "내 따라하기로 시작" : "따라하기로 시작"; $("b7").hidden = !s; };
+    SOUNDS.forEach((_, i) => ($("w" + i).oninput = () => { ipa(); buttons(); $("werr").textContent = ""; }));
+    $("roll").onclick = () => { pickWords().forEach((w, i) => ($("w" + i).value = w)); ipa(); buttons(); $("werr").textContent = ""; };
+    ipa(); buttons();
     const go = (useSaved) => {
       const err = check(); if (err) { $("werr").textContent = err; return; }
       const ws = read(), same = ws.every((w, i) => w === SOUNDS[i].key);
       setWords(ws); try { localStorage.setItem(WORD_STORE, JSON.stringify(ws)); } catch (e) { /* private mode */ }
       begin(useSaved && same);
     };
-    $("b2").onclick = () => go(!!saved);
-    if ($("b7")) $("b7").onclick = () => go(false);
+    $("b2").onclick = () => go(!!savedFor(read()));
+    $("b7").onclick = () => go(false);
     $("b8").onclick = phonTest;
     $("b3").onclick = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); keyboardOnly = true; startGame(); };
   }
