@@ -17,7 +17,7 @@
   // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
   const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
   let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "preset-1 (e4) / follow-3 (fused)";
+  const MODEL_VER = "preset-1 (e4) / follow-4 (fused, take check)";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -284,12 +284,23 @@
       }, 2000);
     });
   }
+  // is the take really the asked sound? the dedicated four-sound model must hear it as that sound
+  // (not perfect: it must be at least 10% sure and at least 0.3 x its best guess among the four)
+  const PRESET_NAMES = ["우", "이", "팍", "벧"];
+  const ro = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? "으로" : "로"; };   // 벧으로 / 우로
+  function soundsLike(s, r) {
+    const i = PRESET_NAMES.indexOf(s.key); if (i < 0 || !r.e2) return null;   // a sound the model does not know: no check
+    const best = PRESET_NAMES.map((_, j) => Math.max(...Object.values(r.e2).map((v) => v[j]))), p = best[i];
+    return { p, ok: p >= 0.1 && p >= 0.3 * Math.max(...best), heard: PRESET_NAMES[best.indexOf(Math.max(...best))] };
+  }
   function check(s, r) {
     if (r.peak - r.floor < 12) return "조금 더 크게!";
     if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
     if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
     if (r.dur > 3) return "너무 길어요. 한 번 더!";
+    const like = usePreset ? null : soundsLike(s, r);
+    if (like && !like.ok) return `'${s.key}'${ro(s.key)} 안 들려요. ▶ 예시 듣기로 들어 보고 다시!`;
     return "";
   }
   function teach(i) {
@@ -307,7 +318,8 @@
       const dots = () => card.querySelectorAll(".dots span");
       const next = () => engine.record((r) => {
         const err = check(s, r);
-        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err });
+        const like = soundsLike(s, r);
+        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard });
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
         misses = 0;
         const kept = "";

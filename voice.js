@@ -613,9 +613,10 @@
           let peak = -99; for (let k = s.k0; k < Math.min(nextFrame, Math.ceil(end * 100)); k++) peak = Math.max(peak, frameDb(k));
           let nf = 0; for (const v of s.noise) nf += v;
           let embs = null;
-          if (embedRun) { embs = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); } }
+          let e2 = null;
+          if (embedRun) { embs = {}; if (embedRun2) e2 = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); if (embedRun2) e2[D] = await embedRun2(x, m); } }
           const loud = {}; for (const D of P.stages) { let n = 0; for (let k = s.k0; k < Math.min(nextFrame, s.k0 + nfOf(D)); k++) if (rise(k, s.noise) > P.keepDb) n++; loud[D] = n; }
-          return { tmpl: cep(tm, s.noise), embs, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
+          return { tmpl: cep(tm, s.noise), embs, e2, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
         };
         if (recording) {
           const cb = recording; recording = null;
