@@ -11,7 +11,7 @@
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
     stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
-    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3,
+    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45,
   };
 
   // ---------- fixed tables ----------
@@ -206,6 +206,125 @@
     return api;
   }
 
+  // ---------- follow-along: the player says each sound 3 times, a shared judge decides ----------
+  // The judge (gradient-boosted trees, trained once on other people) answers "is this the same sound as these takes?"
+  // from distances between the new sound and the takes. It knows nothing about the sounds themselves, so any new sound
+  // works after 3 takes. Everything is fixed when the follow-along ends; nothing changes during play.
+  function cosDtw(a, b) {
+    const m = a.length, n = b.length; if (!m || !n) return 1;
+    const na = a.map((v) => Math.hypot(...v) + 1e-9), nb = b.map((v) => Math.hypot(...v) + 1e-9);
+    let prev = new Float64Array(n), cur = new Float64Array(n);
+    for (let i = 0; i < m; i++) {
+      const ai = a[i];
+      for (let j = 0; j < n; j++) {
+        const bj = b[j]; let d = 0; for (let k = 0; k < NCEP; k++) d += ai[k] * bj[k];
+        const c = 1 - d / (na[i] * nb[j]);
+        let best;
+        if (i === 0 && j === 0) best = 0; else if (i === 0) best = cur[j - 1]; else if (j === 0) best = prev[j]; else best = Math.min(prev[j - 1], prev[j], cur[j - 1]);
+        cur[j] = c + best;
+      }
+      const t = prev; prev = cur; cur = t;
+    }
+    return prev[n - 1] / (m + n);
+  }
+  function gbm(model, x) {            // sklearn HistGradientBoosting (binary) exported as arrays
+    let r = model.base;
+    for (const t of model.trees) {
+      let i = 0;
+      while (!t.leaf[i]) { const v = x[t.f[i]]; i = (v !== v ? t.nl[i] : v <= t.th[i]) ? t.l[i] : t.r[i]; }
+      r += t.v[i];
+    }
+    return 1 / (1 + Math.exp(-r));
+  }
+  function createFollowBank(longNames, model) {
+    const bank = {}; let stats = {}, peakMean = -20; const peaks = [];
+    const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+    const selfQ = (t, nf) => { const pad = []; for (let i = 0; i < P.pre; i++) pad.push(t[0]); return pad.concat(t.slice(0, nf)); };
+    const api = {
+      bank, preset: true, follow: true, model, dump: null,
+      add(label, tmpl, peak, learned, embs, dur, meta) { (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud: meta && meta.loud || null }); },
+      clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; stats = {}; },
+      labels: () => Object.keys(bank),
+      isLong: (label) => longNames.includes(label),
+      notePeak(p) { if (p != null && isFinite(p)) { peaks.push(p); if (peaks.length > 12) peaks.shift(); } },
+      refPeak() { if (!peaks.length) return peakMean; const v = peaks.slice().sort((a, b) => a - b); return v[v.length >> 1]; },
+      get lims() { return stats; }, set lims(v) {},
+      cutNeed(prev) { return prev === "-" || prev === "?" ? P.fSure : P.fOkCut; },
+      tune() {                      // per stage: how far each sound's own takes are from each other, and from the other sounds
+        stats = {}; const all = []; for (const l in bank) bank[l].forEach((x, i) => all.push({ l, i, x }));
+        const pk = all.map((a) => a.x.peak).filter((v) => v != null && isFinite(v)); peakMean = pk.length ? pk.reduce((a, b) => a + b) / pk.length : -20;
+        for (const D of P.stages) {
+          const nf = nfOf(D), st = (stats[D] = {}), T = (x) => x.t.slice(0, Math.min(x.t.length, nf + 15));
+          const cd = all.map((a) => all.map((b) => (a === b ? NaN : cosDtw(a.x.t.slice(0, nf), T(b.x)))));
+          for (const l in bank) {
+            const ii = all.map((a, k) => (a.l === l ? k : -1)).filter((k) => k >= 0), oo = all.map((a, k) => (a.l !== l ? k : -1)).filter((k) => k >= 0);
+            const sib = ii.map((k) => Math.min(...ii.filter((j) => j !== k).map((j) => cd[k][j])).valueOf()).filter(isFinite);
+            const cross = ii.map((k) => Math.min(...oo.map((j) => cd[k][j]))).filter(isFinite);
+            const fs = []; ii.forEach((k) => ii.forEach((j) => { if (j !== k) fs.push(dtwFree(all[j].x.t.slice(0, nf + 4), selfQ(all[k].x.t, nf), Math.min(nf + 4, Math.max(4, nf >> 1)))); }));
+            let es = 1; if (all[ii[0]] && all[ii[0]].x.e) es = Math.min(...ii.map((k) => Math.max(...ii.filter((j) => j !== k).map((j) => cos(all[k].x.e[D], all[j].x.e[D])))));
+            const durs = ii.map((k) => all[k].x.dur).filter((v) => v != null);
+            st[l] = { looMax: sib.length ? Math.max(...sib) : 0.1, looMean: sib.length ? sib.reduce((a, b) => a + b) / sib.length : 0.1, cross: cross.length ? cross.reduce((a, b) => a + b) / cross.length : 0.3,
+              fSpread: fs.length ? fs.reduce((a, b) => a + b) / fs.length : 5, sib: isFinite(es) ? es : 1, dur: durs.length ? durs.reduce((a, b) => a + b) / durs.length : 0.3 };
+          }
+        }
+        // a take that matches another sound better than its own (by the first distance): record that sound again
+        const confused = [], D = P.stages[1], nf = nfOf(D);
+        all.forEach((a) => {
+          let best = null, bd = 9;
+          all.forEach((b) => { if (a === b) return; const d = cosDtw(a.x.t.slice(0, nf), b.x.t.slice(0, Math.min(b.x.t.length, nf + 15))); if (d < bd) { bd = d; best = b.l; } });
+          if (best && best !== a.l) confused.push({ label: a.l, as: best, take: a.i });
+        });
+        return { confused, spread: stats };
+      },
+      features(q, D, skip) {        // one row per sound: is the new sound THIS one?  (skip: a take to leave out)
+        const st = stats[D], ls = Object.keys(bank); if (!st || !ls.length) return null;
+        const takes = (l) => bank[l].filter((x) => x !== skip);
+        const nf = nfOf(D), m = q.m || { pre: P.pre, peak: -20, maxP: 0, split: 0, loudN: 0, nf }, cq0 = q.c.slice(m.pre);
+        const per = {};
+        for (const l of ls) {
+          const T = (x) => x.t.slice(0, Math.min(x.t.length, nf + 15));
+          const tk = takes(l);
+          if (!tk.length) { per[l] = { d: 1, dm: 1, f: 50, e: -1, e2: -1 }; continue; }
+          const d = tk.map((x) => cosDtw(cq0, T(x))), f = tk.map((x) => dtwFree(x.t.slice(0, nf + 4), q.c, Math.min(nf + 4, Math.max(4, nf >> 1))));
+          const e = q.e && tk[0].e ? tk.map((x) => cos(q.e, x.e[D])).sort((a, b) => b - a) : [0, 0];
+          per[l] = { d: Math.min(...d), dm: d.reduce((a, b) => a + b) / d.length, f: Math.min(...f), e: e[0], e2: (e[0] + (e.length > 1 ? e[1] : e[0])) / 2 };
+        }
+        const rank = (key, desc) => { const o = ls.slice().sort((a, b) => (desc ? per[b][key] - per[a][key] : per[a][key] - per[b][key])); return (l) => o.indexOf(l); };
+        const rd = rank("d"), rf = rank("f"), re = rank("e", true);
+        return ls.map((l) => {
+          const p = per[l], s = st[l], o = ls.filter((x) => x !== l);
+          const dO = o.length ? Math.min(...o.map((x) => per[x].d)) : 1, fO = o.length ? Math.min(...o.map((x) => per[x].f)) : 50, eO = o.length ? Math.max(...o.map((x) => per[x].e)) : -1;
+          return { l, x: [p.d, p.dm, dO, p.d / dO, p.d - dO, s.looMax, p.d / s.looMax, p.d / s.looMean, p.d / s.cross,
+            p.f, fO, p.f / fO, p.f / s.fSpread, p.e, p.e2, eO, p.e - eO, s.sib, p.e - s.sib, rd(l), rf(l), re(l),
+            (m.peak == null ? -20 : m.peak) - peakMean, m.maxP, D, m.split, s.dur, m.loudN / nf] };
+        });
+      },
+      selfScores() {
+        const out = {};
+        for (const D of P.stages) {
+          const nf = nfOf(D), v = [];
+          for (const l in bank) for (const x of bank[l]) {
+            const pad = []; for (let i = 0; i < P.pre; i++) pad.push(x.t[0]);
+            const q = { c: pad.concat(x.t.slice(0, nf)), e: x.e ? x.e[D] : null, m: { pre: P.pre, peak: x.peak, maxP: x.maxP, split: 0, loudN: x.loud ? x.loud[D] : nf, nf } };
+            const rows = api.features(q, D, x); if (!rows) continue;
+            const r = rows.find((r) => r.l === l); v.push(api.model ? gbm(api.model, r.x) : 0);
+          }
+          v.sort((a, b) => a - b); out[D] = v;
+        }
+        return out;
+      },
+      judge(q, D) {
+        const rows = api.features(q, D); if (!rows) return null;
+        if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r) => ({ l: r.l, x: r.x })) });
+        const ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 })).sort((a, b) => b.p - a.p);
+        const p1 = ps[0].p, p2 = ps.length > 1 ? ps[1].p : 0;
+        return { l: ps[0].l, d1: 1 - p1, d2: 1 - p2, lim: 1 - P.fOk, inter: 0, p: p1, none: 0,
+          sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: p1 >= P.fHint };
+      },
+    };
+    return api;
+  }
+
   // ---------- microphone stream -> events ----------
   // vad: async (Float32Array(576), state) => [prob, state]
   function createEngine(opts) {
@@ -307,7 +426,8 @@
       const c = query(s, D);
       let e = null;
       if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); }
-      return { c, e };
+      const nf = nfOf(D); let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
+      return { c, e, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100 } };
     }
     function onFrame(k, db) {
       const s = seg;
@@ -398,7 +518,7 @@
           // a cut part must be a real sound: long enough above the room, and clearer than a fresh sound needs to be
           // (word endings like the t of "eight" are short bursts)
           let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
-          const need = pv.label === "-" || pv.label === "?" ? P.pSure : P.pOkCut;
+          const need = bank.cutNeed ? bank.cutNeed(pv.label) : pv.label === "-" || pv.label === "?" ? P.pSure : P.pOkCut;
           const v = (r.ok || r.sure) && 1 - r.d1 >= need && loudN >= P.cutMinLoud ? r.l : "-";
           emit({ type: "cut", t: s.k0 / 100, l: r.l, p: 1 - r.d1, none: r.none, prev: pv.label, stage: s.stage });
           const sameShort = !bank.isLong(pv.label) && v === pv.label && s.k0 - pv.k0 < P.sameShortGap;   // the tail of one 팍 is not a second 팍
@@ -474,7 +594,8 @@
           let nf = 0; for (const v of s.noise) nf += v;
           let embs = null;
           if (embedRun) { embs = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); } }
-          return { tmpl: cep(tm, s.noise), embs, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf) };
+          const loud = {}; for (const D of P.stages) { let n = 0; for (let k = s.k0; k < Math.min(nextFrame, s.k0 + nfOf(D)); k++) if (rise(k, s.noise) > P.keepDb) n++; loud[D] = n; }
+          return { tmpl: cep(tm, s.noise), embs, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
         };
         if (recording) {
           const cb = recording; recording = null;
@@ -540,6 +661,6 @@
     };
   }
 
-  const api = { createEngine, createBank, createPresetBank, loadVad, loadEmbed, P, nfOf };
+  const api = { createEngine, createBank, createPresetBank, createFollowBank, loadVad, loadEmbed, P, nfOf, gbm };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Voice = api;
 })(typeof window !== "undefined" ? window : globalThis);

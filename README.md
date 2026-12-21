@@ -4,7 +4,7 @@
 
 - 게임이 정해 주는 소리 4개(벧 점프, 우~ 오른쪽, 이~ 왼쪽, 팍 박치기)를 따라 하면 그 소리로 캐릭터가 움직여요. **보정 없이 바로** 돼요.
 - 처음 화면에서 소리마다 예시를 들어 볼 수 있어요(생성 음성).
-- 예전 방식(내 소리를 3번씩 녹음해서 맞추기)도 그대로 남아 있어요.
+- **따라하기** (새 방식): 소리마다 예시를 듣고 3번 따라 하면, 그 목소리를 기준으로 판정해요. 판정 기준은 따라하기 때 정해지고 게임 중에는 바뀌지 않아요. 예전 보정 방식은 이걸로 바뀌었어요.
 - 소리 인식은 전부 브라우저 안에서 해요. 녹음한 소리는 이 기기의 브라우저에만 저장돼요.
 
 마이크는 https 주소나 PC 크롬에서만 열려요.
@@ -20,15 +20,16 @@
 - 짧은 팍/벧은 목소리 감지기도 "목소리"라고 할 때만 받음(문 두드림·박수 같은 소리 걸러냄)
 - 길게 끄는 우~/이~는 목소리 감지기가 약하게 반응해도 방 소리보다 확실히 크면 들음
 
-### 내 목소리로 보정 (예전 방식)
+### 따라하기 (새 방식)
 
+- 소리마다 예시를 듣고 3번 따라 함 → 그 3개가 기준
+- 판정: "이 소리가 따라 한 그 소리와 같은가?"를 답하는 공용 판정 모델 `lib/follow.json` (gradient-boosted trees 400개, 브라우저에서 계산)
+  - 소리 자체는 모름: 새 소리와 따라 한 소리들 사이의 거리(방 소음을 뺀 MFCC의 DTW 거리, fingerprint 모델의 닮음 정도)와 그 비율만 봄. 그래서 새 소리를 늘려도 다시 학습할 필요가 없음
+  - 학습: 시험에 안 쓴 사람 약 400명(Speech Commands 학습셋)의 따라하기+게임 흉내 녹음. 게임 중에는 빠르게·크게·이어서 말하는 것도 섞음. 잡음은 시험에 안 쓴 ESC-50 27종
+  - 판정 스위치(엄격/보통/너그럽게)는 받아들이는 확률 기준을 바꿈
 - 목소리 시작·끝: [Silero VAD](https://github.com/snakers4/silero-vad) v5 (MIT), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT)로 브라우저에서 실행
-- 시작 시점: 소리 자체의 최고 크기 기준으로 되짚어 찾기 (10 ms 단위)
-- 어떤 소리인지: 소리 앞부분 0.13 / 0.2 / 0.28초를 두 가지로 보고, 보정 때 낸 내 소리 3개씩과 비교
-  - `lib/fingerprint.onnx`: 이 게임용으로 학습한 작은 네트워크(40만 파라미터). 8개 언어·약 13만 개 녹음(Speech Commands 학습셋, MSWC 아랍어·중국어·인도네시아어·몽골어·조지아어·타밀어·베트남어)을 잡음·울림을 섞어 학습, "같은 소리면 가까운 128개 숫자"를 냄
-  - 방 소음을 뺀 MFCC + DTW
-  - 확실하면 0.13초에, 애매하면 조금 더 듣고 결정
+- `lib/fingerprint.onnx`: 이 게임용으로 학습한 작은 네트워크(40만 파라미터). 8개 언어·약 13만 개 녹음(Speech Commands 학습셋, MSWC 아랍어·중국어·인도네시아어·몽골어·조지아어·타밀어·베트남어)을 잡음·울림을 섞어 학습, "같은 소리면 가까운 128개 숫자"를 냄
+- 이어서 말하기(우~이~, 우~팍)와 길게 끄는 소리는 보정 없는 방식과 같은 방법으로 자름
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
-- 한 번 낸 소리는 끝날 때까지 명령 하나
 
-`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리).
+`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `rnnoise.js`, `ex_*.mp3`(예시 소리).
