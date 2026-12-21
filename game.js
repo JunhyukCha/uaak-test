@@ -12,11 +12,12 @@
 
   // ---------- microphone -> sound events ----------
   // 따라하기: the player says each sound 3 times; a shared judge (trained once on other people) decides "same sound or not"
-  const bank = Voice.createFollowBank(["우", "이"], null);
+  const bank = Voice.createFollowBank(["우", "이"], null, ["우", "이", "팍", "벧"]);
+  Voice.P.fuse = 1;   // sounds the dedicated model knows: its probability and the follow-along judge's are averaged
   // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
   const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
   let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "preset-1 (e4) / follow-2";
+  const MODEL_VER = "preset-1 (e4) / follow-3 (fused)";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -37,13 +38,13 @@
   async function loadModel() {            // Silero VAD (2 MB) + the sound model on the ONNX runtime; once per visit
     ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
     if (!vad) vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
-    if (usePreset && !presetEmbed) presetEmbed = await Voice.loadEmbed(ort, new URL("lib/preset.onnx", location.href).href);
+    if (!presetEmbed) presetEmbed = await Voice.loadEmbed(ort, new URL("lib/preset.onnx", location.href).href);   // both modes use it
     if (!usePreset && !embed) embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
     if (!usePreset && !bank.model) bank.model = await (await fetch(new URL("lib/follow.json", location.href))).json();
     return vad;
   }
   function makeEngine() {
-    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, bank: usePreset ? presetBank : bank, onEvent: emit });
+    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, embed2: usePreset ? null : presetEmbed, bank: usePreset ? presetBank : bank, onEvent: emit });
     note({ ev: "engine", preset: usePreset });
   }
   async function startMic() {
@@ -208,7 +209,7 @@
     const saved = load();
     mode = "title"; $("hud").hidden = true;
     show(`<h1>우아악<em>벧</em></h1><p>이상한 소리로 조종하는 바보 게임 · 시험판</p>
-      <p class="small"><b>바로 시작</b>: 게임이 아는 소리 4개로 바로 해요.<br><b>따라하기</b> (새 방식): 소리마다 예시를 듣고 3번 따라 하면, 내 목소리 기준으로 판정해요. (1분쯤)<br>헤드셋이나 이어폰 마이크를 쓰면 훨씬 잘 돼요.</p>
+      <p class="small"><b>바로 시작</b>: 게임이 아는 소리 4개로 바로 해요.<br><b>따라하기</b> (새 방식): 소리마다 3번씩 따라 하면, 내 목소리 기준으로 판정해요. (1분쯤)<br>헤드셋이나 이어폰 마이크를 쓰면 훨씬 잘 돼요.</p>
       <div class="test">${SOUNDS.map((s) => `<div><b>${s.key}${s.long ? "~" : "!"}</b><small>${s.rom}<br>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="'${s.key}' 예시 듣기">▶ 예시</button></div>`).join("")}</div>
       <div class="row"><button class="go" id="b1" type="button">바로 시작</button><button id="b6" type="button">실전 테스트 (20번)</button></div>
       <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작 (새 방식)"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
@@ -295,10 +296,10 @@
     const s = SOUNDS[i];
     return new Promise((done) => {
       bank.clear(s.key);
-      show(`<p class="small">${i + 1} / ${SOUNDS.length} · 예시를 듣고 똑같이 ${TAKES}번 따라 해 보세요</p>
+      show(`<p class="small">${i + 1} / ${SOUNDS.length} · ${TAKES}번 따라 해 보세요</p>
         <div class="big" id="big">${s.key}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div><p>${s.hint}</p>
         <div class="dots">${"<span></span>".repeat(TAKES)}</div><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-        <p class="msg" id="msg"></p><div class="row"><button id="ex" type="button">▶ 예시 다시</button><button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
+        <p class="msg" id="msg"></p><div class="row"><button id="ex" type="button">▶ 예시 듣기</button><button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
       $("dg").onclick = () => { saveDiag(); $("msg").textContent = "진단 파일을 저장했어요."; };
       levelBar("lb", "lt");
       let got = 0, misses = 0;
@@ -316,10 +317,11 @@
       });
       // the example comes out of the speaker: listen only once it (and its echo in the room) is over
       const settle = () => new Promise((ok) => { let calm = 0, n = 0; const t = setInterval(() => { calm = engine.inVoice ? 0 : calm + 1; if (calm >= 5 || ++n > 60) { clearInterval(t); ok(); } }, 50); });
+      // the example plays only when asked (button); meanwhile the mic must not record it
       const listen = async () => { engine.cancelRecord(); $("msg").textContent = "예시 듣는 중…"; await playExample(s.key); await settle(); $("msg").textContent = "이제 따라 하세요!"; next(); };
       $("ex").onclick = listen;
-      $("redo").onclick = () => { engine.cancelRecord(); bank.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); listen(); };
-      listen();
+      $("redo").onclick = () => { engine.cancelRecord(); bank.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); $("msg").textContent = "따라 하세요!"; next(); };
+      $("msg").textContent = "따라 하세요!"; next();
     });
   }
   function testScreen() {

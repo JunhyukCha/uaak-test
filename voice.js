@@ -11,7 +11,7 @@
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
     stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
-    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1,
+    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0,
   };
 
   // ---------- fixed tables ----------
@@ -236,7 +236,7 @@
     }
     return 1 / (1 + Math.exp(-r));
   }
-  function createFollowBank(longNames, model) {
+  function createFollowBank(longNames, model, presetNames) {
     const bank = {}; let stats = {}, peakMean = -20; const peaks = [], memo = new Map();
     const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
     const selfQ = (t, nf) => { const pad = []; for (let i = 0; i < P.pre; i++) pad.push(t[0]); return pad.concat(t.slice(0, nf)); };
@@ -320,6 +320,11 @@
         const rows = api.features(q, D); if (!rows) return null;
         if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r) => ({ l: r.l, x: r.x })) });
         let ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 }));
+        if (P.fuse && q.e2 && presetNames) ps = ps.map((x) => {
+          const i = presetNames.indexOf(x.l); if (i < 0) return x;
+          const pp = q.e2[i];
+          return { l: x.l, p: P.fuse === 1 ? (x.p + pp) / 2 : P.fuse === 2 ? 1 - (1 - x.p) * (1 - pp) : P.fuse === 3 ? Math.sqrt(x.p * pp) : Math.max(x.p, pp) };
+        });
         const afterHeld = q.m && q.m.prev && api.isLong(q.m.prev);   // a part cut off right after a held 우~/이~
         if (P.fMemo && afterHeld) {
           const key = q.m.t.toFixed(2), seen = memo.get(key) || {};
@@ -342,7 +347,7 @@
   // ---------- microphone stream -> events ----------
   // vad: async (Float32Array(576), state) => [prob, state]
   function createEngine(opts) {
-    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, embedRun = opts.embed || null, bank = opts.bank || createBank();
+    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, embedRun = opts.embed || null, embedRun2 = opts.embed2 || null, bank = opts.bank || createBank();
     // resampling to 16 kHz: low-pass, then read at fractional positions
     const step = rate / SR, taps = [];
     if (rate !== SR) {
@@ -439,9 +444,10 @@
     async function features(s, D) {
       const c = query(s, D);
       let e = null;
-      if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); }
+      let e2 = null;
+      if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); if (embedRun2) e2 = await embedRun2(x, m); }
       const nf = nfOf(D); let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
-      return { c, e, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
+      return { c, e, e2, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
     }
     function onFrame(k, db) {
       const s = seg;
