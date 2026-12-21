@@ -11,7 +11,7 @@
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
     stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
-    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0,
+    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0, tOk: -1.3, tSure: -0.5, tHint: -2.0, tGap: 0.3, tSureGap: 1.0,
   };
 
   // ---------- fixed tables ----------
@@ -241,7 +241,7 @@
     const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
     const selfQ = (t, nf) => { const pad = []; for (let i = 0; i < P.pre; i++) pad.push(t[0]); return pad.concat(t.slice(0, nf)); };
     const api = {
-      bank, preset: true, follow: true, model, dump: null,
+      bank, preset: true, follow: true, model, dump: null, textFn: null, get wantAudio() { return P.fuse === 5 && !!api.textFn; },
       add(label, tmpl, peak, learned, embs, dur, meta) { (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud: meta && meta.loud || null }); },
       clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; stats = {}; },
       labels: () => Object.keys(bank),
@@ -316,11 +316,14 @@
         }
         return out;
       },
-      judge(q, D) {
+      async judge(q, D) {
         const rows = api.features(q, D); if (!rows) return null;
+        // spelled words (fuse 5): the phone recognizer's score for each word joins the follow-along judge
+        let tsc = null; if (P.fuse === 5 && api.textFn && q.audio && q.audio.length >= 1600) tsc = await api.textFn(q.audio);
         if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r) => ({ l: r.l, x: r.x })) });
         let ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 }));
-        if (P.fuse && q.e2 && presetNames) ps = ps.map((x) => {
+        if (tsc) ps = ps.map((x) => (tsc[x.l] === undefined ? x : { l: x.l, p: (x.p + Math.exp(tsc[x.l])) / 2 }));
+        else if (P.fuse && q.e2 && presetNames) ps = ps.map((x) => {
           const i = presetNames.indexOf(x.l); if (i < 0) return x;
           const pp = q.e2[i];
           return { l: x.l, p: P.fuse === 1 ? (x.p + pp) / 2 : P.fuse === 2 ? 1 - (1 - x.p) * (1 - pp) : P.fuse === 3 ? Math.sqrt(x.p * pp) : Math.max(x.p, pp) };
@@ -339,6 +342,34 @@
           sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: p1 >= P.fHint,
           // a new sound straight after another (우~벧): it only has to stand out clearly from the other sounds
           cutOk: prev && api.isLong(prev) ? p1 >= P.fCutFloor && p1 >= P.fCutRatio * p2c : p1 >= P.fOk && p1 - p2 >= P.pGap && p1 >= api.cutNeed(prev) };
+      },
+    };
+    return api;
+  }
+
+  // ---------- by spelling: the player writes a word for each action; a phone recognizer judges every sound ----------
+  // scoreFn(audio16k) -> Promise<{ word: score }>  (score per written phone, 0 = exactly heard, more negative = further)
+  function createTextBank(words, longNames, scoreFn) {
+    let peaks = []; const memo = new Map();
+    const api = {
+      preset: true, text: true, wantAudio: true, words, dump: null,
+      labels: () => api.words.slice(), isLong: (l) => longNames.includes(l),
+      notePeak(p) { if (p != null && isFinite(p)) { peaks.push(p); if (peaks.length > 12) peaks.shift(); } },
+      refPeak() { if (!peaks.length) return -20; const v = peaks.slice().sort((a, b) => a - b); return v[v.length >> 1]; },
+      cutNeed: () => 0, lims: {}, add() {}, clear() {}, tune: () => ({ confused: [] }),
+      async judge(q, D) {
+        if (!q.audio || q.audio.length < 1600) return null;
+        let sc = await scoreFn(q.audio);
+        // a short sound right after a held one: its clearest moment counts (later windows add silence)
+        const afterHeld = q.m && q.m.prev && api.isLong(q.m.prev);
+        if (afterHeld) { const key = q.m.t.toFixed(2), seen = memo.get(key) || {}; sc = Object.fromEntries(Object.entries(sc).map(([w, v]) => [w, Math.max(v, seen[w] ?? -99)])); memo.set(key, sc); if (memo.size > 30) memo.delete(memo.keys().next().value); }
+        if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, sc });
+        const o = api.words.map((w) => ({ l: w, s: sc[w] ?? -99 })).sort((a, b) => b.s - a.s), s1 = o[0].s, s2 = o.length > 1 ? o[1].s : -99;
+        const prev = q.m && q.m.prev, rival = o.filter((x, i) => i > 0 && x.l !== prev), s2c = rival.length ? rival[0].s : -99;
+        const p1 = Math.exp(s1), p2 = Math.exp(s2);
+        return { l: o[0].l, d1: 1 - p1, d2: 1 - p2, lim: 1 - Math.exp(P.tOk), inter: 0, p: p1, none: 0, score: s1,
+          ok: s1 >= P.tOk && s1 - s2 >= P.tGap, sure: s1 >= P.tSure && s1 - s2 >= P.tSureGap, hint: s1 >= P.tHint,
+          cutOk: afterHeld ? s1 >= P.tOk && s1 - s2c >= P.tGap : s1 >= P.tSure && s1 - s2 >= P.tGap };
       },
     };
     return api;
@@ -447,7 +478,9 @@
       let e2 = null;
       if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); if (embedRun2) e2 = await embedRun2(x, m); }
       const nf = nfOf(D); let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
-      return { c, e, e2, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
+      let audio = null;
+      if (bank.wantAudio) { const a = Math.max(n16 - BUF + 1, s.k0 * HOP - Math.round(0.1 * SR), 0), b = Math.min(n16, (s.k0 + nf) * HOP + WIN); audio = new Float32Array(Math.max(0, b - a)); for (let i = 0; i < audio.length; i++) audio[i] = x16[(a + i) % BUF]; }
+      return { c, e, e2, audio, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
     }
     function onFrame(k, db) {
       const s = seg;
@@ -526,9 +559,9 @@
       const D = P.stages[s.stage], nf = nfOf(D);
       if (nextFrame < s.k0 + nf && !force && !s.ended) return;
       s.pending = true;
-      const p = features(s, D).then((q) => {
+      const p = features(s, D).then(async (q) => {
+        const r = await bank.judge(q, D);
         s.pending = false;
-        const r = bank.judge(q, D);
         // preset mode: a short 팍/벧 must also sound like a voice to the voice detector (knocks, claps, cans do not)
         if (r && bank.preset && !bank.isLong(r.l) && (s.maxP || 0) < P.gate) { r.ok = false; r.sure = false; r.hint = false; }
         const last = force || s.ended || s.stage === P.stages.length - 1;
@@ -682,6 +715,6 @@
     };
   }
 
-  const api = { createEngine, createBank, createPresetBank, createFollowBank, loadVad, loadEmbed, P, nfOf, gbm };
+  const api = { createEngine, createBank, createPresetBank, createFollowBank, createTextBank, loadVad, loadEmbed, P, nfOf, gbm };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Voice = api;
 })(typeof window !== "undefined" ? window : globalThis);

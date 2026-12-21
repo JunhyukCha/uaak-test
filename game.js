@@ -2,22 +2,34 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const SOUNDS = [
-    { key: "벧", rom: "bet", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false },
-    { key: "우", rom: "oo", act: "오른쪽", hint: "우~ 하고 0.5초쯤 길게. 길게 할수록 계속 가요.", long: true },
-    { key: "이", rom: "ee", act: "왼쪽", hint: "이~ 하고 0.5초쯤 길게.", long: true },
-    { key: "팍", rom: "pak", act: "박치기", hint: "짧고 세게! 상자를 부숴요.", long: false },
+  // the player chooses the word for each action (nothing preset); key = the word, rom = its pronunciation [IPA]
+  const ACTIONS = [
+    { id: "jump", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, ex: "벧" },
+    { id: "right", act: "오른쪽", hint: "길게 끌어요(0.5초쯤). 길게 할수록 계속 가요.", long: true, ex: "우~" },
+    { id: "left", act: "왼쪽", hint: "길게 끌어요(0.5초쯤). 길게 할수록 계속 가요.", long: true, ex: "이~" },
+    { id: "butt", act: "박치기", hint: "짧고 세게! 상자를 부숴요.", long: false, ex: "팍" },
   ];
-  const TAKES = 3, STORE = "uaak-follow-v1", VOICE_STORE = "uaak-voice-follow-v1";
+  const SOUNDS = ACTIONS.map((a) => ({ ...a, key: "", rom: "" }));
+  const TAKES = 3, STORE = "uaak-follow-v2", VOICE_STORE = "uaak-voice-follow-v2", WORD_STORE = "uaak-words-v1";
+  const LONG = [];   // words of the actions that go on while the sound goes on
+  const clean = (w) => String(w || "").replace(/[<>"'&`\\]/g, "").trim().slice(0, 20);
+  const bare = (w) => w.replace(/[~!?.\s]+$/g, "");      // "우~" -> "우" for showing "우~"
+  function setWords(ws) {
+    SOUNDS.forEach((s, i) => { s.key = clean(ws[i]); s.rom = s.key && window.Phon ? Phon.toIPA(s.key).ipa : ""; });
+    LONG.length = 0; SOUNDS.forEach((s) => { if (s.long && s.key) LONG.push(s.key); });
+  }
+  function savedWords() { try { const w = JSON.parse(localStorage.getItem(WORD_STORE)); return Array.isArray(w) ? w : null; } catch (e) { return null; } }
+  setWords(savedWords() || []);
+  const actionOf = (label) => (SOUNDS.find((s) => s.key === label) || SOUNDS.find((s) => s.id === label) || {}).id;
 
   // ---------- microphone -> sound events ----------
   // 따라하기: the player says each sound 3 times; a shared judge (trained once on other people) decides "same sound or not"
-  const bank = Voice.createFollowBank(["우", "이"], null, ["우", "이", "팍", "벧"]);
-  Voice.P.fuse = 1;   // sounds the dedicated model knows: its probability and the follow-along judge's are averaged
+  const bank = Voice.createFollowBank(LONG, null, null);
+  Voice.P.fuse = 0;   // every word is judged the same way (no dedicated model for particular words)
   // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
   const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
   let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "preset-1 (e4) / follow-5 (fused, spelled-sound check)";
+  const MODEL_VER = "follow-6 (player words, spelled-sound check)";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -50,7 +62,7 @@
   }
   function makeEngine() {
     engineBase = ring && actx ? ringN / actx.sampleRate : 0;
-    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, embed2: usePreset ? null : presetEmbed, bank: usePreset ? presetBank : bank, onEvent: emit });
+    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, bank: usePreset ? presetBank : bank, onEvent: emit });
     note({ ev: "engine", preset: usePreset, base: +engineBase.toFixed(3) });
   }
   async function startMic() {
@@ -212,31 +224,48 @@
   const pop = (id) => { const el = $(id); if (!el) return; el.classList.add("pop"); setTimeout(() => el.classList.remove("pop"), 120); };
 
   function title(msg) {
-    const saved = load();
+    const d = load(), saved = d && SOUNDS.every((s) => s.key && d.bank[s.key] && d.bank[s.key].length) ? d : null;
     mode = "title"; $("hud").hidden = true;
     show(`<h1>우아악<em>벧</em></h1><p>이상한 소리로 조종하는 바보 게임 · 시험판</p>
-      <p class="small"><b>바로 시작</b>: 게임이 아는 소리 4개로 바로 해요.<br><b>따라하기</b> (새 방식): 소리마다 3번씩 따라 하면, 내 목소리 기준으로 판정해요. (1분쯤)<br>헤드셋이나 이어폰 마이크를 쓰면 훨씬 잘 돼요.</p>
-      <div class="test">${SOUNDS.map((s) => `<div><b>${s.key}${s.long ? "~" : "!"}</b><small>${s.rom}<br>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="'${s.key}' 예시 듣기">▶ 예시</button></div>`).join("")}</div>
-      <div class="row"><button class="go" id="b1" type="button">바로 시작</button><button id="b6" type="button">실전 테스트 (20번)</button></div>
-      <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작 (새 방식)"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
+      <p class="small">동작마다 낼 소리를 직접 정하세요. 아무 말이나 돼요(한글이면 발음이 자동으로 나와요).<br>정한 다음 소리마다 3번씩 따라 하면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
+      <div class="words" style="display:grid;grid-template-columns:auto 1fr;gap:.4em .6em;align-items:center;max-width:420px;margin:0 auto">${SOUNDS.map((s, i) => `<label for="w${i}" style="text-align:right">${s.act}${s.long ? "<small> (길게)</small>" : ""}</label>
+        <div style="text-align:left"><input id="w${i}" type="text" value="${s.key}" placeholder="예: ${s.ex}" autocomplete="off" maxlength="20" style="font-size:1.15em;padding:.25em .5em;border-radius:10px;border:2px solid #1e1b2e;width:min(48vw,200px)"> <small id="wi${i}"></small></div>`).join("")}</div>
+      <p class="msg" id="werr"></p>
+      <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
       <div class="row"><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
-      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 우, ← 이, 스페이스 벧(Shift는 크게), X 팍 <button id="b3" type="button">키보드로 하기</button></p>
+      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 오른쪽, ← 왼쪽, 스페이스 점프(Shift는 크게), X 박치기 <button id="b3" type="button">키보드로 하기</button></p>
       <p class="small">발음 확인: <a href="https://github.com/lingjzhu/zipa" target="_blank" rel="noopener">ZIPA</a> (Zhu et al. 2025, CC BY 4.0) · 목소리 감지: Silero VAD (MIT)</p>`);
-    card.querySelectorAll(".play").forEach((b) => (b.onclick = () => playExample(b.dataset.k)));
-    $("b1").onclick = () => beginPreset(startGame);
-    $("b6").onclick = () => beginPreset(drill);
-    $("b2").onclick = () => begin(!!saved);
-    if ($("b7")) $("b7").onclick = () => begin(false);
+    const read = () => SOUNDS.map((_, i) => clean($("w" + i).value));
+    const ipa = () => read().forEach((w, i) => { $("wi" + i).textContent = w ? `[${Phon.toIPA(w).ipa}]` : ""; });
+    const check = () => {
+      const ws = read();
+      if (ws.some((w) => !w)) return "네 동작 모두 소리를 적어 주세요.";
+      if (new Set(ws).size < ws.length) return "같은 소리를 두 번 쓸 수 없어요.";
+      const ip = ws.map((w) => Phon.toIPA(w).ipa);
+      if (ip.some((x) => !x)) return "발음을 알 수 없는 글자가 있어요. 한글이나 영문자로 적어 주세요.";
+      if (new Set(ip).size < ip.length) return "발음이 똑같은 소리가 있어요. 다르게 해 주세요.";
+      return "";
+    };
+    SOUNDS.forEach((_, i) => ($("w" + i).oninput = () => { ipa(); $("werr").textContent = ""; }));
+    ipa();
+    const go = (useSaved) => {
+      const err = check(); if (err) { $("werr").textContent = err; return; }
+      const ws = read(), same = ws.every((w, i) => w === SOUNDS[i].key);
+      setWords(ws); try { localStorage.setItem(WORD_STORE, JSON.stringify(ws)); } catch (e) { /* private mode */ }
+      begin(useSaved && same);
+    };
+    $("b2").onclick = () => go(!!saved);
+    if ($("b7")) $("b7").onclick = () => go(false);
     $("b8").onclick = phonTest;
     $("b3").onclick = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); keyboardOnly = true; startGame(); };
   }
   let keyboardOnly = false;
-  const examples = {};
+  const examples = {}, EXAMPLE = { 벧: "bet", 우: "oo", 이: "ee", 팍: "pak" };   // generated voices exist only for these
   async function playExample(k) {           // a generated voice saying the sound, so anyone (any language) knows what to say
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
     try {
-      if (!examples[k]) { const b = await (await fetch(new URL(`lib/ex_${SOUNDS.find((x) => x.key === k).rom}.mp3`, location.href))).arrayBuffer(); examples[k] = await actx.decodeAudioData(b); }
+      if (!examples[k]) { const b = await (await fetch(new URL(`lib/ex_${EXAMPLE[bare(k)]}.mp3`, location.href))).arrayBuffer(); examples[k] = await actx.decodeAudioData(b); }
       const s = actx.createBufferSource(); s.buffer = examples[k]; s.connect(actx.destination); s.start();
       muteUntil = Math.max(muteUntil, performance.now() + examples[k].duration * 1000 + 350);
       return new Promise((r) => setTimeout(r, examples[k].duration * 1000 + 350));
@@ -276,7 +305,7 @@
     if (!phon) { $("msg").textContent = "발음 확인 모델을 못 받았어요. 새로고침해 주세요."; return; }
     mode = "phontest"; $("hud").hidden = true;
     show(`<h2>글자 확인 테스트</h2>
-      <p class="small">아무 말이나 적고, 그 말을 소리 내 보세요. 적은 글자처럼 들리는지 보여 줘요.<br>게임처럼 우·이·팍·벧과도 비교해서, 그쪽에 더 가까우면 틀렸다고 해요. 쉼표로 여러 개를 적을 수도 있어요(예: 우레렉,바나나).</p>
+      <p class="small">아무 말이나 적고, 그 말을 소리 내 보세요. 적은 글자처럼 들리는지 보여 줘요.<br>${SOUNDS.some((s) => s.key) ? `게임처럼 내가 정한 소리(${SOUNDS.filter((s) => s.key).map((s) => s.key).join("·")})와도 비교해서, 그쪽에 더 가까우면 틀렸다고 해요. ` : ""}쉼표로 여러 개를 적을 수도 있어요(예: 우레렉,바나나).</p>
       <div class="row"><input id="pt" type="text" value="우레렉" autocomplete="off" style="font-size:1.3em;padding:.4em .6em;border-radius:10px;border:2px solid #1e1b2e;width:min(70vw,320px)"></div>
       <p>예상 발음: <b id="pipa"></b></p>
       <div class="bar"><i id="lb"></i><u id="lt"></u></div>
@@ -297,7 +326,7 @@
       const v = cut(r, 0.1, 0.15), L = v && v.data.length ? await phon(Phon.to16k(v.data, v.rate)) : null;
       if (!L) { $("msg").textContent = "다시 해 보세요"; return listen(); }
       // the typed words compete with the game's own sounds, as a sound of the game would
-      const all = [...new Set([...ws, ...SOUNDS.map((x) => x.key)])], sc = all.map((w) => ({ w, s: Phon.score(L, w), mine: ws.includes(w) })).sort((a, b) => b.s - a.s);
+      const all = [...new Set([...ws, ...SOUNDS.map((x) => x.key).filter(Boolean)])], sc = all.map((w) => ({ w, s: Phon.score(L, w), mine: ws.includes(w) })).sort((a, b) => b.s - a.s);
       const best = sc[0], ok = best.mine && best.s >= PHON_THR, heard = Phon.heard(L), top = sc.find((x) => x.mine);
       const head = ok ? (ws.length === 1 ? `✓ '${best.w}' 맞아요` : `✓ '${best.w}'로 들려요`)
         : !best.mine && best.s >= PHON_THR ? `✗ '${top.w}'보다 '${best.w}'에 더 가까워요` : `✗ '${top.w}'${ro(top.w)} 안 들려요`;
@@ -361,7 +390,7 @@
   function check(s, r) {
     if (r.peak - r.floor < 12) return "조금 더 크게!";
     if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
-    if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
+    if (s.long && r.dur < 0.25) return `더 길게! ${bare(s.key)}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
     if (r.dur > 3) return "너무 길어요. 한 번 더!";
     if (!phon) { const like = usePreset ? null : soundsLike(s, r); if (like && !like.ok) return `'${s.key}'${ro(s.key)} 안 들려요. ▶ 예시 듣기로 들어 보고 다시!`; }
@@ -372,9 +401,9 @@
     return new Promise((done) => {
       bank.clear(s.key);
       show(`<p class="small">${i + 1} / ${SOUNDS.length} · ${TAKES}번 따라 해 보세요</p>
-        <div class="big" id="big">${s.key}${s.long ? "~" : "!"}</div><div class="act">= ${s.act}</div><p>${s.hint}</p>
+        <div class="big" id="big">${bare(s.key)}${s.long ? "~" : "!"}</div><div class="act">= ${s.act} <small>[${s.rom}]</small></div><p>${s.hint}</p>
         <div class="dots">${"<span></span>".repeat(TAKES)}</div><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-        <p class="msg" id="msg"></p><div class="row"><button id="ex" type="button">▶ 예시 듣기</button><button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
+        <p class="msg" id="msg"></p><div class="row">${EXAMPLE[bare(s.key)] ? '<button id="ex" type="button">▶ 예시 듣기</button>' : ""}<button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
       $("dg").onclick = () => { saveDiag(); $("msg").textContent = "진단 파일을 저장했어요."; };
       levelBar("lb", "lt");
       let got = 0, misses = 0;
@@ -384,7 +413,7 @@
         let err = check(s, r);
         const like = soundsLike(s, r);
         let pc = null;
-        if (!err && phon) { $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r); if (pc && !pc.ok) err = `'${s.key}'${ro(s.key)} 안 들려요${pc.heard !== s.key ? ` ('${pc.heard}' 같아요)` : ""}. ▶ 예시 듣기로 들어 보고 다시!`; }
+        if (!err && phon) { $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r); if (pc && !pc.ok) err = `'${s.key}'${ro(s.key)} 안 들려요${pc.heard !== s.key ? ` ('${pc.heard}' 같아요)` : ""}. [${s.rom}]처럼 다시!`; }
         note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard,
           phon: pc && +pc.score.toFixed(2), phonHeard: pc && pc.heard });
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
@@ -399,7 +428,7 @@
       const settle = () => new Promise((ok) => { let calm = 0, n = 0; const t = setInterval(() => { calm = engine.inVoice ? 0 : calm + 1; if (calm >= 5 || ++n > 60) { clearInterval(t); ok(); } }, 50); });
       // the example plays only when asked (button); meanwhile the mic must not record it
       const listen = async () => { engine.cancelRecord(); $("msg").textContent = "예시 듣는 중…"; await playExample(s.key); await settle(); $("msg").textContent = "이제 따라 하세요!"; next(); };
-      $("ex").onclick = listen;
+      if ($("ex")) $("ex").onclick = listen;
       $("redo").onclick = () => { engine.cancelRecord(); bank.clear(s.key); voices[s.key] = []; got = 0; misses = 0; dots().forEach((d) => d.classList.remove("on")); $("msg").textContent = "따라 하세요!"; next(); };
       $("msg").textContent = "따라 하세요!"; next();
     });
@@ -473,7 +502,7 @@
     const d = load(); if (!d) return false;
     bank.clear();
     setDenoise(false);
-    for (const [k, a] of Object.entries(d.bank)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null, x.dur, { maxP: x.maxP, loud: x.loud }));
+    for (const [k, a] of Object.entries(d.bank)) if (SOUNDS.some((s) => s.key === k)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null, x.dur, { maxP: x.maxP, loud: x.loud }));
     bank.tune();
     return SOUNDS.every((s) => bank.bank[s.key] && bank.bank[s.key].length);
   }
@@ -485,7 +514,7 @@
     ground: [[-600, 900], [1020, 1780], [1980, 3500]],
     blocks: [[2380, 2600, 120]],                  // x0, x1, height: a step to jump onto
     crates: [1500, 1500, 1500],                   // one column of three
-    signs: [[150, "우~ = 오른쪽"], [700, "우~~ 하다가 벧!"], [1360, "팍! 팍! 팍!"], [1700, "우~ 길게, 벧 크게!!"], [2230, "높다! 크~게 벧!!"]],
+    signs: [[150, "{right}~ = 오른쪽"], [700, "{right}~~ 하다가 {jump}!"], [1360, "{butt}! {butt}! {butt}!"], [1700, "{right}~ 길게, {jump} 크게!!"], [2230, "높다! 크~게 {jump}!!"]],
     goal: 3150,
     checkpoints: [60, 1060, 2020],
   };
@@ -497,12 +526,12 @@
   }
   function startGame() {
     hide(); resetStage(); mode = "play"; $("hud").hidden = false; renderChips();
-    $("recal").textContent = usePreset && !keyboardOnly ? "처음 화면" : keyboardOnly ? "처음 화면" : "다시 따라하기";
+    $("recal").textContent = "처음 화면";
     cancelAnimationFrame(barTimer);
   }
   function renderChips() {
-    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.key}" title="내 '${s.key}' 들어보기"><b>${s.key}</b>${s.act}<small> ${s.rom}</small></button>`).join("");
-    $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => (usePreset ? playExample(c.id.slice(2)) : playVoice((voices[c.id.slice(2)] || [])[0]))));
+    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.id}" data-k="${s.key}" title="내 '${s.key}' 들어보기"><b>${s.key || "?"}</b>${s.act}<small> ${s.rom ? "[" + s.rom + "]" : ""}</small></button>`).join("");
+    $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => playVoice((voices[c.dataset.k] || [])[0])));
   }
   function hitChip(k) { const el = $("c-" + k); if (!el) return; el.classList.add("hit"); clearTimeout(flash[k]); flash[k] = setTimeout(() => el.classList.remove("hit"), 260); }
   function say(text, sub) { bubbles.push({ text, sub, t: 0 }); if (bubbles.length > 2) bubbles.shift(); }
@@ -511,15 +540,16 @@
   function act(e) {
     heard++;
     if (e.label === "?") { P.wob = 1; P.mouth = "wave"; P.mouthT = 0.5; say("?", e.guess ? `'${e.guess}'?` : ""); sfx.huh(); return; }
-    hitChip(e.label);
-    const ms = e.at != null ? `${Math.round((e.at - e.t) * 1000)}ms` : "";
-    say(e.label + "!", ms);
-    if (e.label === "벧") {
+    const id = actionOf(e.label);
+    hitChip(id);
+    const ms = e.at != null ? `${Math.round((e.at - e.t) * 1000)}ms` : "", w = (SOUNDS.find((s) => s.id === id) || {}).key;
+    say((w ? bare(w) : e.label) + "!", ms);
+    if (id === "jump") {
       P.mouth = "o"; P.mouthT = 0.35;
       if (P.ground || P.coyote > 0) jump(e.loud); else P.buffered = { loud: e.loud, t: 0.15 };
-    } else if (e.label === "우" || e.label === "이") {
-      P.walk = e.label === "우" ? 1 : -1; P.face = P.walk; P.loud = e.loud; P.mouth = e.label === "우" ? "pucker" : "grin"; P.mouthT = 9;
-    } else if (e.label === "팍") {
+    } else if (id === "right" || id === "left") {
+      P.walk = id === "right" ? 1 : -1; P.face = P.walk; P.loud = e.loud; P.mouth = id === "right" ? "pucker" : "grin"; P.mouthT = 9;
+    } else if (id === "butt") {
       P.dash = 0.22; P.mouth = "teeth"; P.mouthT = 0.4; sfx.bonk();
       if (P.ground) P.vy = -260;
     }
@@ -541,9 +571,9 @@
   addEventListener("keydown", (ev) => {
     if (mode !== "play" || ev.repeat) return;
     const k = ev.key, loud = ev.shiftKey ? 1 : 0.45;
-    if (k === "ArrowRight" || k === "ArrowLeft") { keys[k] = 1; P.squash = 0.6; act({ label: k === "ArrowRight" ? "우" : "이", loud }); }
-    else if (k === " " || k === "ArrowUp") { ev.preventDefault(); act({ label: "벧", loud }); }
-    else if (k === "x" || k === "X") act({ label: "팍", loud });
+    if (k === "ArrowRight" || k === "ArrowLeft") { keys[k] = 1; P.squash = 0.6; act({ label: k === "ArrowRight" ? "right" : "left", loud }); }
+    else if (k === " " || k === "ArrowUp") { ev.preventDefault(); act({ label: "jump", loud }); }
+    else if (k === "x" || k === "X") act({ label: "butt", loud });
   });
   addEventListener("keyup", (ev) => {
     if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) P.walk = 0; }
@@ -629,7 +659,7 @@
   const nextJudge = () => { const ks = Object.keys(JUDGE); judgeName = setJudge(ks[(ks.indexOf(judgeName) + 1) % ks.length]); };
   $("judge").onclick = nextJudge;
   $("diag").onclick = () => saveDiag();
-  $("recal").onclick = () => { if (keyboardOnly || usePreset) return title(); mode = "calibrate"; calibrate(); };
+  $("recal").onclick = () => title();   // words are changed and the follow-along redone from there
 
   // ---------- drawing ----------
   const INK = "#1e1b2e";
@@ -670,7 +700,8 @@
       cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(a, GY - h, b - a, h + 6, 10); cx.fill(); cx.stroke();
       cx.fillStyle = "#5cc46a"; rr(a - 4, GY - h - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
     }
-    for (const [x, text] of LEVEL.signs) {
+    for (const [x, raw] of LEVEL.signs) {
+      const text = raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
       cx.fillStyle = "#8a5a2b"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(x - 4, GY - 70, 8, 70); cx.strokeRect(x - 4, GY - 70, 8, 70);
       cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
       cx.fillStyle = "#fffaf0"; rr(x - w / 2, GY - 118, w, 48, 10); cx.fill(); cx.stroke();
