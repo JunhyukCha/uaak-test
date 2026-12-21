@@ -24,7 +24,12 @@
   const subs = new Set();
   const on = (fn) => { subs.add(fn); return () => subs.delete(fn); };
   const diag = { rate: 0, buf: null, n: 0, log: [], settings: null };
-  const note = (e) => { if (diag.log.length < 4000) diag.log.push(e); };
+  let engineBase = 0;   // where (in mic-buffer seconds) the current engine's clock started; engines are remade, the mic buffer is not
+  const note = (e) => {
+    if (diag.log.length >= 4000) return;
+    for (const k of ["t", "t0", "t1", "at"]) if (typeof e[k] === "number" && e.ev !== "room") e[k] = +(e[k] + engineBase).toFixed(3);
+    diag.log.push(e);
+  };
   let muteUntil = 0;                      // while a recorded voice plays back, the mic must not turn it into commands
   const emit = (e) => { if (e.type !== "level" && performance.now() < muteUntil) return; for (const fn of [...subs]) fn(e); };
   let lastDb = -90, floorDb = -62;
@@ -44,8 +49,9 @@
     return vad;
   }
   function makeEngine() {
+    engineBase = ring && actx ? ringN / actx.sampleRate : 0;
     engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, embed2: usePreset ? null : presetEmbed, bank: usePreset ? presetBank : bank, onEvent: emit });
-    note({ ev: "engine", preset: usePreset });
+    note({ ev: "engine", preset: usePreset, base: +engineBase.toFixed(3) });
   }
   async function startMic() {
     if (micOn) return;
@@ -117,7 +123,7 @@
   const voices = {};                      // key -> [{ rate, data: Float32Array }]
   function cut(r, pre = 0.05, post = 0.08) {   // the audio of a recording, from the ring buffer
     if (!ring) return null;
-    const sr = actx.sampleRate, a = Math.round(r.t0 * sr) - Math.round(pre * sr), b = Math.round(r.t1 * sr) + Math.round(post * sr);
+    const sr = actx.sampleRate, a = Math.round((r.t0 + engineBase) * sr) - Math.round(pre * sr), b = Math.round((r.t1 + engineBase) * sr) + Math.round(post * sr);
     const start = Math.max(a, ringN - ring.length + 1), end = Math.min(b, ringN), out = new Float32Array(Math.max(0, end - start));
     for (let i = 0; i < out.length; i++) out[i] = ring[(start + i) % ring.length];
     return { rate: sr, data: out };
