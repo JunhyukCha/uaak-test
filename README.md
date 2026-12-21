@@ -24,7 +24,10 @@
 
 - 소리마다 3번 따라 함 → 그 3개가 기준 (예시 음성은 자동으로 안 틀고, "▶ 예시 듣기"를 누를 때만)
 - 게임이 원래 아는 소리(우·이·팍·벧)는 전용 모델(`preset.onnx`)의 확률과 따라하기 판정 확률을 평균해서 판정. 새로 추가하는 소리는 따라하기 판정만
-- 따라 한 소리가 정말 그 소리인지 검사: 전용 모델이 그 소리일 확률이 10% 이상이고 네 소리 중 가장 높은 확률의 0.3배 이상이어야 받음(예: 벧 자리에 "악"을 하면 다시 하라고 함). 전용 모델이 없는 새 소리는 아직 검사 없음
+- 따라 한 소리가 정말 그 소리인지 **글자로** 검사 (`phon.js`): 소리를 국제 발음 기호로 받아 적는 공개 모델 [ZIPA](https://github.com/lingjzhu/zipa) small CTC (Zhu et al. 2025, 가중치 CC BY 4.0, 코드 MIT, `lib/zipa.int8.onnx` 70MB, 따라하기 시작할 때 한 번 받음)로
+  - 소리의 글자(한글은 규칙으로, 로마자·발음 기호도 가능)를 발음 기호로 바꾸고, 따라 한 소리가 그 발음으로 읽히는 정도를 점수로 냄. 그 스테이지의 다른 소리보다 더 맞고 기준(-0.8) 이상이어야 받음
+  - 단어를 추가할 때 필요한 건 글자뿐(예시 음성·단어별 모델 없음)
+  - 발음 확인 모델을 못 받으면 예전처럼 전용 모델로 검사
 - 판정: "이 소리가 따라 한 그 소리와 같은가?"를 답하는 공용 판정 모델 `lib/follow.json` (gradient-boosted trees 400개, 브라우저에서 계산)
   - 소리 자체는 모름: 새 소리와 따라 한 소리들 사이의 거리(방 소음을 뺀 MFCC의 DTW 거리, fingerprint 모델의 닮음 정도)와 그 비율만 봄. 그래서 새 소리를 늘려도 다시 학습할 필요가 없음
   - 학습: 시험에 안 쓴 사람 약 400명(Speech Commands 학습셋)의 따라하기+게임 흉내 녹음. 게임 중에는 빠르게·크게·이어서 말하는 것도 섞음. 잡음은 시험에 안 쓴 ESC-50 27종
@@ -36,4 +39,4 @@
 - "너무 비슷해요" 검사: 판정 모델이 그 따라하기를 다른 소리라고 확실히 볼 때만 다시 시킴
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 
-`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `rnnoise.js`, `ex_*.mp3`(예시 소리).
+`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리).

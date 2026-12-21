@@ -17,7 +17,7 @@
   // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
   const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
   let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "preset-1 (e4) / follow-4 (fused, take check)";
+  const MODEL_VER = "preset-1 (e4) / follow-5 (fused, spelled-sound check)";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -115,9 +115,9 @@
 
   // ---------- 들려주기: the takes each player recorded, played back to everyone ----------
   const voices = {};                      // key -> [{ rate, data: Float32Array }]
-  function cut(r) {                       // the audio of a recording, from the ring buffer
+  function cut(r, pre = 0.05, post = 0.08) {   // the audio of a recording, from the ring buffer
     if (!ring) return null;
-    const sr = actx.sampleRate, a = Math.round(r.t0 * sr) - Math.round(0.05 * sr), b = Math.round(r.t1 * sr) + Math.round(0.08 * sr);
+    const sr = actx.sampleRate, a = Math.round(r.t0 * sr) - Math.round(pre * sr), b = Math.round(r.t1 * sr) + Math.round(post * sr);
     const start = Math.max(a, ringN - ring.length + 1), end = Math.min(b, ringN), out = new Float32Array(Math.max(0, end - start));
     for (let i = 0; i < out.length; i++) out[i] = ring[(start + i) % ring.length];
     return { rate: sr, data: out };
@@ -214,7 +214,8 @@
       <div class="row"><button class="go" id="b1" type="button">바로 시작</button><button id="b6" type="button">실전 테스트 (20번)</button></div>
       <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작 (새 방식)"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
       <p class="msg" id="msg">${msg || ""}</p>
-      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 우, ← 이, 스페이스 벧(Shift는 크게), X 팍 <button id="b3" type="button">키보드로 하기</button></p>`);
+      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 우, ← 이, 스페이스 벧(Shift는 크게), X 팍 <button id="b3" type="button">키보드로 하기</button></p>
+      <p class="small">발음 확인: <a href="https://github.com/lingjzhu/zipa" target="_blank" rel="noopener">ZIPA</a> (Zhu et al. 2025, CC BY 4.0) · 목소리 감지: Silero VAD (MIT)</p>`);
     card.querySelectorAll(".play").forEach((b) => (b.onclick = () => playExample(b.dataset.k)));
     $("b1").onclick = () => beginPreset(startGame);
     $("b6").onclick = () => beginPreset(drill);
@@ -245,9 +246,23 @@
     makeEngine(); keyboardOnly = false; return true;
   }
   async function beginPreset(next) { usePreset = true; if (await openMic()) next(); }
+  // 글자로 확인: a universal phone recognizer checks that each take is the written sound (any sound, nothing per word)
+  let phon = null, phonLoading = null;
+  const PHON_THR = -0.8;
+  function loadPhonModel() {
+    if (!phonLoading) phonLoading = Phon.loadPhon(ort, new URL("lib/zipa.int8.onnx", location.href).href).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
+    return phonLoading;
+  }
+  async function phonCheck(s, r) {          // null = could not check
+    if (!phon) return null;
+    const v = cut(r, 0.1, 0.15); if (!v || !v.data.length) return null;
+    const L = await phon(Phon.to16k(v.data, v.rate));
+    return Phon.judge(L, s.say || s.key, SOUNDS.map((x) => x.say || x.key), PHON_THR);
+  }
   async function begin(useSaved) {
     usePreset = false;
     if (!(await openMic())) return;
+    if (!useSaved) { $("msg").textContent = "발음 확인 모델 받는 중… (처음 한 번, 약 70MB)"; await loadPhonModel(); $("msg").textContent = ""; }
     if (useSaved && restore()) { loadVoices(); return startGame(); }
     calibrate();
   }
@@ -299,8 +314,7 @@
     if (s.long && r.dur < 0.25) return `더 길게! ${s.key}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
     if (r.dur > 3) return "너무 길어요. 한 번 더!";
-    const like = usePreset ? null : soundsLike(s, r);
-    if (like && !like.ok) return `'${s.key}'${ro(s.key)} 안 들려요. ▶ 예시 듣기로 들어 보고 다시!`;
+    if (!phon) { const like = usePreset ? null : soundsLike(s, r); if (like && !like.ok) return `'${s.key}'${ro(s.key)} 안 들려요. ▶ 예시 듣기로 들어 보고 다시!`; }
     return "";
   }
   function teach(i) {
@@ -316,11 +330,15 @@
       let got = 0, misses = 0;
       voices[s.key] = [];
       const dots = () => card.querySelectorAll(".dots span");
-      const next = () => engine.record((r) => {
-        const err = check(s, r);
+      const next = () => engine.record(async (r) => {
+        let err = check(s, r);
         const like = soundsLike(s, r);
-        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard });
+        let pc = null;
+        if (!err && phon) { $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r); if (pc && !pc.ok) err = `'${s.key}'${ro(s.key)} 안 들려요${pc.heard !== s.key ? ` ('${pc.heard}' 같아요)` : ""}. ▶ 예시 듣기로 들어 보고 다시!`; }
+        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard,
+          phon: pc && +pc.score.toFixed(2), phonHeard: pc && pc.heard });
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
+        if ($("msg").textContent === "확인 중…") $("msg").textContent = "";
         misses = 0;
         const kept = "";
         bank.add(s.key, r.tmpl, r.peak, false, r.embs, r.dur, r); voices[s.key].push(cut(r)); got++;
@@ -681,5 +699,5 @@
   resetStage();
   requestAnimationFrame(loop);
   title();
-  window.__uaak = { voices, playVoice, bank, get engine() { return engine; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
+  window.__uaak = { get log() { return diag.log; }, voices, playVoice, bank, get engine() { return engine; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
 })();
