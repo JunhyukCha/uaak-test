@@ -38,13 +38,16 @@
   }
   async function loadPhon(ort, url) {
     const sess = await ort.InferenceSession.create(url, { executionProviders: ["wasm"] });
-    return async (x16) => {
+    let queue = Promise.resolve();
+    const once = async (x16) => {
+      if (x16.length < 4800) { const p = new Float32Array(4800); p.set(x16, (4800 - x16.length) >> 1); x16 = p; }   // pad to 0.3 s with silence
       const { feats, frames } = fbank(x16);
       const o = await sess.run({ x: new ort.Tensor("float32", feats, [1, frames, 80]), x_lens: new ort.Tensor("int64", BigInt64Array.from([BigInt(frames)]), [1]) });
       const T = Number(o.log_probs_len.data[0]), V = TOK.length, L = [];
       for (let t = 0; t < T; t++) L.push(o.log_probs.data.subarray(t * V, (t + 1) * V));
       return L;
     };
+    return (x16) => (queue = queue.then(() => once(x16), () => once(x16)));
   }
   // ---------- written sound -> phones ----------
   // loose classes: a written sound allows its close neighbours (voicing, aspiration, nearby vowels)
@@ -120,6 +123,67 @@
     for (const r of L) { let b = 0; for (let i = 1; i < r.length; i++) if (r[i] > r[b]) b = i; if (b !== prev && b !== 0 && TOK[b] !== "▁") out += TOK[b]; prev = b; }
     return out;
   }
-  const api = { fbank, to16k, loadPhon, toIPA, units, score, judge, heard, TOK };
+  // ---------- heard phones -> Hangul (to show a player what the recognizer heard) ----------
+  const VOW = { a: 0, "ɐ": 0, "ɑ": 0, "ɒ": 0, "ɶ": 0, "æ": 1, e: 5, "ɛ": 5, "ɜ": 5, "ʌ": 4, "ə": 4, "ɘ": 4, "ɵ": 4, "ɞ": 4, "ɤ": 4, "ɚ": 4,
+    o: 8, "ɔ": 8, u: 13, "ʊ": 13, "ʉ": 13, "ɯ": 18, "ɨ": 18, i: 20, "ɪ": 20, y: 16, "ʏ": 16, "ø": 11, "œ": 11 };
+  const JV = { 0: 2, 1: 3, 4: 6, 5: 7, 8: 12, 13: 17 }, WV = { 0: 9, 1: 10, 4: 14, 5: 15, 20: 16 };   // 야 얘 여 예 요 유 / 와 왜 워 웨 위
+  // consonant: onset jamo, aspirated onset, coda (-1 = never a coda), vowel when it stands alone (ㅡ, or ㅣ after 시/지/치 sounds)
+  const CON = {};
+  const setC = (chars, on, asp, co, v = 18) => { for (const c of chars) CON[c] = { on, asp, co, v }; };
+  setC("pbɓ", 7, 17, 17); setC("tdʈɖɗð", 3, 16, 19); setC("kgqɢcɟɠʛɣ", 0, 15, 1); setC("fɸ", 17, 17, -1); setC("vβʋⱱ", 7, 17, -1);
+  setC("sθ", 9, 9, -1); setC("ɕʃʂ", 9, 9, -1, 20); setC("zʑʒʐʄ", 12, 14, -1, 20); setC("hɦxχħçʜɧ", 18, 18, -2);
+  setC("mɱ", 6, 6, 16); setC("nɳɲ", 2, 2, 4); setC("ŋɴ", 11, 11, 21); setC("lɾrɹɺɭɽɻʎɬɮʟʀʁ", 5, 5, 8);
+  const AFF = { "tɕ": 12, "dʑ": 12, "dʒ": 12, "dz": 12, "tʃ": 14, ts: 14, "tʂ": 12, "ʈʂ": 12 };
+  function toHangul(ipa) {
+    const ch = [...ipa], items = [];
+    for (let n = 0; n < ch.length; n++) {
+      const c = ch[n], two = c + (ch[n + 1] || "");
+      if (AFF[two] !== undefined) { items.push({ k: "C", on: AFF[two], asp: 14, co: -1, v: 20 }); n++; continue; }
+      if (c === "ʰ") { const p = items[items.length - 1]; if (p && p.k === "C") p.on = p.asp; continue; }
+      if (c === "ː") { const p = items[items.length - 1]; if (p && p.k === "V") p.long = true; continue; }
+      if (c === "j" || c === "ʲ") { items.push({ k: "G", g: "j" }); continue; }
+      if (c === "w" || c === "ʷ" || c === "ʍ" || c === "ɥ") { items.push({ k: "G", g: "w" }); continue; }
+      if (c === "ɰ") { items.push({ k: "G", g: "ɰ" }); continue; }
+      if (VOW[c] !== undefined) { const p = items[items.length - 1];
+        if (p && p.k === "G") { items.pop(); const m = VOW[c]; items.push({ k: "V", g: p.g, m: p.g === "j" ? (JV[m] ?? m) : p.g === "w" ? (WV[m] ?? m) : m === 20 ? 19 : m }); }
+        else if (VOW[c] === 20 && p && p.k === "V" && p.m === 18 && !p.long) p.m = 19;   // ɯi -> 의
+        else items.push({ k: "V", m: VOW[c] });
+        continue; }
+      if (CON[c]) { items.push({ k: "C", ...CON[c], vl: "ptkqcʈ".includes(c) }); continue; }
+      // anything else (stress, nasal and other marks, glottal stop, clicks) is left out
+    }
+    const out = []; let last = null;   // last = the syllable a coda may go on
+    const syl = (on, m, co = 0) => ({ on, m, co });
+    for (let n = 0; n < items.length; n++) {
+      const it = items[n], nx = items[n + 1];
+      if (it.k === "G") { out.push(last = syl(11, it.g === "j" ? 20 : it.g === "w" ? 13 : 18)); continue; }   // a glide with no vowel after it
+      if (it.k === "V") {
+        if (last && !last.co && last.on === 11 && last.m === it.m && !last.tilde) { last.tilde = true; continue; }   // 우우 -> 우~
+        out.push(last = syl(11, it.m)); if (it.long) last.tilde = true; continue; }
+      if (it.on === 5 && nx && (nx.k === "G" || nx.g) && last && !last.co && !last.closed && !last.tilde) { last.co = 8; continue; }   // 왈왈, not 와뢀
+      if (it.co === 21 && last && !last.co && !last.closed && !last.tilde) { last.co = 21; continue; }   // ŋ is never heard at a syllable start in Korean: 빵야, not 바야
+      if (nx && nx.k === "V") { out.push(last = syl(it.on, nx.m)); if (nx.long) last.tilde = true; n++; continue; }
+      if (nx && nx.k === "G" && items[n + 2] && items[n + 2].k === "V") {   // consonant + glide + vowel: 콰, 뷰
+        const g = nx.g, m = items[n + 2].m; out.push(last = syl(it.on, g === "j" ? (JV[m] ?? m) : g === "w" ? (WV[m] ?? m) : m === 20 ? 19 : m)); n += 2; continue; }
+      if (it.co === -2) continue;                                   // h with no vowel after it: a breath, not a sound to write
+      if (last && !last.co && !last.tilde && !last.closed && it.co > 0) { last.co = it.co; continue; }   // 스트, not 슫
+      out.push(last = syl(it.vl ? it.asp : it.on, it.v)); last.co = 0; last.closed = true;   // 스, 트, 시
+      if (it.co > 0) last = null;
+    }
+    return out.map((s) => String.fromCharCode(0xac00 + (s.on * 21 + s.m) * 28 + (s.co || 0)) + (s.tilde ? "~" : "")).join("");
+  }
+  // two spellings of the same heard sound, as loose as the check itself: 삐/비/피, final ㄷ = ㅅ, ㅐ = ㅔ, ~ ignored
+  const TENSE = { 1: 0, 4: 3, 8: 7, 10: 9, 13: 12, 15: 0, 16: 3, 17: 7, 14: 12 }, MEDK = { 1: 5, 3: 7, 10: 15, 11: 15 }, CODK = { 2: 1, 24: 1, 7: 19, 20: 19, 22: 19, 23: 19, 25: 19, 27: 19, 26: 17 };
+  function hangulKey(s) {
+    return [...s.normalize("NFC")].filter((c) => c >= "\uac00" && c <= "\ud7a3").map((c) => { const u = c.charCodeAt(0) - 0xac00, i = Math.floor(u / 588), m = Math.floor((u % 588) / 28), f = u % 28;
+      return String.fromCharCode(0xac00 + ((TENSE[i] ?? i) * 21 + (MEDK[m] ?? m)) * 28 + (CODK[f] ?? f)); }).join("");
+  }
+  function heardAs(L, word) {   // what was heard, written the way the player wrote their word (Hangul for a Hangul word)
+    const ipa = heard(L);
+    if (!/[\uac00-\ud7a3]/.test(word)) return ipa ? "[" + ipa + "]" : "";
+    const h = toHangul(ipa); if (!h) return "";
+    return hangulKey(h) === hangulKey(toHangul(toIPA(word).ipa)) ? word.replace(/~/g, "") + (h.endsWith("~") ? "~" : "") : h;
+  }
+  const api = { fbank, to16k, loadPhon, toIPA, units, score, judge, heard, toHangul, hangulKey, heardAs, TOK };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Phon = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -340,11 +340,14 @@
     for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (got - last > 1e6) { last = got; onProg(got, total); } }
     const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
   }
-  async function phonCheck(s, r) {          // null = could not check
+  async function phonCheck(s, r) {          // null = no model; { failed } = could not check this take (never hangs)
     if (!phon) return null;
-    const v = cut(r, 0.1, 0.15); if (!v || !v.data.length) return null;
-    const L = await phon(Phon.to16k(v.data, v.rate));
-    return Phon.judge(L, s.say || s.key, SOUNDS.map((x) => x.say || x.key), PHON_THR);
+    try {
+      const v = cut(r, 0.1, 0.15); if (!v || !v.data.length) { note({ ev: "phon-error", msg: "empty cut", t0: r.t0, t1: r.t1, base: engineBase, n: ringN }); return { failed: true }; }
+      const x = Phon.to16k(v.data, v.rate);
+      const L = await Promise.race([phon(x), new Promise((_, no) => setTimeout(() => no(new Error("timeout 5s")), 5000))]);
+      return { ...Phon.judge(L, s.say || s.key, SOUNDS.map((y) => y.say || y.key), PHON_THR), said: Phon.heardAs(L, s.key), ipa: Phon.heard(L) };
+    } catch (e) { note({ ev: "phon-error", msg: String(e && (e.message || e)).slice(0, 200) }); return { failed: true }; }
   }
   // 글자 확인 테스트: type anything, say it, see whether it is heard as what you typed
   async function phonTest() {
@@ -372,17 +375,17 @@
       if (!live || mode !== "phontest") return;
       const ws = words(); if (!ws.length) return listen();
       $("msg").textContent = "확인 중…";
-      const v = cut(r, 0.1, 0.15), L = v && v.data.length ? await phon(Phon.to16k(v.data, v.rate)) : null;
+      let L = null; try { const v = cut(r, 0.1, 0.15); L = v && v.data.length ? await phon(Phon.to16k(v.data, v.rate)) : null; } catch (e) { note({ ev: "phon-error", msg: String(e && (e.message || e)).slice(0, 200) }); }
       if (!L) { $("msg").textContent = "다시 해 보세요"; return listen(); }
       // the typed words compete with the game's own sounds, as a sound of the game would
       const all = [...new Set([...ws, ...SOUNDS.map((x) => x.key).filter(Boolean)])], sc = all.map((w) => ({ w, s: Phon.score(L, w), mine: ws.includes(w) })).sort((a, b) => b.s - a.s);
-      const best = sc[0], ok = best.mine && best.s >= PHON_THR, heard = Phon.heard(L), top = sc.find((x) => x.mine);
-      const head = ok ? (ws.length === 1 ? `✓ '${best.w}' 맞아요` : `✓ '${best.w}'로 들려요`)
+      const best = sc[0], ok = best.mine && best.s >= PHON_THR, top = sc.find((x) => x.mine), heard = Phon.heard(L), said = Phon.heardAs(L, top.w);
+      const head = ok ? (ws.length === 1 ? `✓ '${best.w}' 맞아요` : `✓ '${best.w}'${ro(best.w)} 들려요`)
         : !best.mine && best.s >= PHON_THR ? `✗ '${top.w}'보다 '${best.w}'에 더 가까워요` : `✗ '${top.w}'${ro(top.w)} 안 들려요`;
-      $("msg").textContent = head;
-      lines.unshift(`<div>${head} · 점수 ${top.s.toFixed(2)} (기준 ${PHON_THR}) · 들린 발음 [${heard}] · ${sc.slice(0, 5).map((x) => `${x.w} ${x.s.toFixed(1)}`).join(", ")}</div>`);
+      $("msg").textContent = `${head} · 들린 소리 '${said || "?"}'`;
+      lines.unshift(`<div>${head} · 들린 소리 <b>'${said || "?"}'</b> [${heard}] · 점수 ${top.s.toFixed(2)} (기준 ${PHON_THR}) · ${sc.slice(0, 5).map((x) => `${x.w} ${x.s.toFixed(1)}`).join(", ")}</div>`);
       $("plog").innerHTML = lines.slice(0, 30).join("");
-      note({ ev: "phontest", t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), words: ws, scores: sc.map((x) => [x.w, +x.s.toFixed(2)]), heard, ok });
+      note({ ev: "phontest", t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), words: ws, scores: sc.map((x) => [x.w, +x.s.toFixed(2)]), heard, said, ok });
       listen();
     }); };
     listen();
@@ -455,23 +458,29 @@
         <p class="msg" id="msg"></p><div class="row">${EXAMPLE[bare(s.key)] ? '<button id="ex" type="button">▶ 예시 듣기</button>' : ""}<button id="redo" type="button">이 소리 처음부터</button><button id="dg" type="button">진단 저장</button></div>`);
       $("dg").onclick = () => { saveDiag(); $("msg").textContent = "진단 파일을 저장했어요."; };
       levelBar("lb", "lt");
-      let got = 0, misses = 0;
+      let got = 0, misses = 0, fails = 0;
       voices[s.key] = [];
       const dots = () => card.querySelectorAll(".dots span");
       const next = () => engine.record(async (r) => {
-        let err = check(s, r);
-        const like = soundsLike(s, r);
-        let pc = null;
-        if (!err && phon) { $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r); if (pc && !pc.ok) err = `'${s.key}'${ro(s.key)} 안 들려요${pc.heard !== s.key ? ` ('${pc.heard}' 같아요)` : ""}. [${s.rom}]처럼 다시!`; }
+        let err = "", like = null, pc = null;
+        try {
+          err = check(s, r); like = soundsLike(s, r);
+          if (!err && phon) {
+            $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r);
+            if (pc && pc.failed) { if (++fails < 2) err = "잘 못 들었어요. 한 번 더!"; else fails = 0; }   // a second failure in a row: keep the take unchecked rather than get stuck
+            else if (pc && !pc.ok) { fails = 0; const said = `들린 소리 '${pc.said || "?"}'`;
+              err = pc.heard !== s.key && pc.scores[pc.heard] >= PHON_THR ? `✗ ${said} → '${pc.heard}'에 더 가까워요. 다시!` : `✗ ${said} → '${s.key}'${ro(s.key)} 안 들려요. 다시!`; }
+            else fails = 0;
+          }
+        } catch (e) { note({ ev: "take-error", msg: String(e && (e.message || e)).slice(0, 200) }); err = "잘 못 들었어요. 한 번 더!"; }
         note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard,
-          phon: pc && +pc.score.toFixed(2), phonHeard: pc && pc.heard });
+          phon: pc && pc.score !== undefined ? +pc.score.toFixed(2) : null, phonHeard: pc && pc.heard, said: pc && pc.said, ipa: pc && pc.ipa, phonFailed: !!(pc && pc.failed) });
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; return next(); }   // length: accept on the 2nd try anyway
-        if ($("msg").textContent === "확인 중…") $("msg").textContent = "";
         misses = 0;
-        const kept = "";
+        const kept = pc && pc.ok ? `✓ 통과 · 들린 소리 '${pc.said || "?"}'` : "";
         bank.add(s.key, r.tmpl, r.peak, false, r.embs, r.dur, r); voices[s.key].push(cut(r)); got++;
         dots()[got - 1].classList.add("on"); pop("big"); $("msg").textContent = kept;
-        if (got >= TAKES) setTimeout(done, kept ? 1400 : 450); else next();
+        if (got >= TAKES) setTimeout(done, 900); else next();
       });
       // the example comes out of the speaker: listen only once it (and its echo in the room) is over
       const settle = () => new Promise((ok) => { let calm = 0, n = 0; const t = setInterval(() => { calm = engine.inVoice ? 0 : calm + 1; if (calm >= 5 || ++n > 60) { clearInterval(t); ok(); } }, 50); });
@@ -828,6 +837,8 @@
   }
   resetStage();
   requestAnimationFrame(loop);
+  addEventListener("error", (e) => note({ ev: "js-error", msg: String(e.message).slice(0, 200), at: String(e.filename || "").split("/").pop() + ":" + e.lineno }));
+  addEventListener("unhandledrejection", (e) => note({ ev: "js-error", msg: String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 300) }));
   title();
   ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
   preloadAll();
