@@ -81,9 +81,19 @@
     ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
     if (!vad) vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
     if (!presetEmbed) presetEmbed = await Voice.loadEmbed(ort, new URL("lib/preset.onnx", location.href).href);   // both modes use it
-    if (!usePreset && !embed) embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
-    if (!usePreset && !bank.model) bank.model = await (await fetch(new URL("lib/follow.json", location.href))).json();
+    if (!embed) embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
+    if (!bank.model) bank.model = await (await fetch(new URL("lib/follow.json", location.href))).json();
     return vad;
+  }
+  // everything is fetched as soon as the page opens, so the buttons do not wait
+  let prepText = "";
+  const prep = (s) => { prepText = s; const el = $("prep"); if (el) el.textContent = s; };
+  let modelsLoading = null;
+  function loadModelOnce() { if (!modelsLoading) modelsLoading = loadModel().catch((e) => { modelsLoading = null; throw e; }); return modelsLoading; }
+  async function preloadAll() {
+    try { prep("준비 중… 소리 인식 모델"); await loadModelOnce(); } catch (e) { prep("소리 인식 모델을 못 받았어요. 새로고침해 주세요."); return; }
+    await loadPhonModel();
+    prep(phon ? "준비 완료 ✓" : "발음 확인 모델을 못 받았어요(따라하기 검사 없이 해요). 새로고침하면 다시 받아요.");
   }
   function makeEngine() {
     engineBase = ring && actx ? ringN / actx.sampleRate : 0;
@@ -260,6 +270,7 @@
       <div class="row"><button class="go" id="b2" type="button">따라하기로 시작</button><button id="b7" type="button" hidden>따라하기 다시</button></div>
       <div class="row"><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
+      <p class="small" id="prep">${prepText}</p>
       <p class="small kb">마이크가 없으면 키보드로도 돼요: → 오른쪽, ← 왼쪽, 스페이스 점프(Shift는 크게), X 박치기 <button id="b3" type="button">키보드로 하기</button></p>
       <p class="small">발음 확인: <a href="https://github.com/lingjzhu/zipa" target="_blank" rel="noopener">ZIPA</a> (Zhu et al. 2025, CC BY 4.0) · 목소리 감지: Silero VAD (MIT)</p>`);
     const read = () => SOUNDS.map((_, i) => clean($("w" + i).value));
@@ -302,7 +313,7 @@
     } catch (e) { note({ ev: "example-failed", k, msg: String(e && e.message || e) }); }
   }
   async function openMic() {
-    try { $("msg").textContent = "음성 인식 모델 불러오는 중… (처음 한 번, 몇 초)"; await loadModel(); $("msg").textContent = ""; }
+    try { if (!vad || !embed || !bank.model) $("msg").textContent = "소리 인식 모델 받는 중…"; await loadModelOnce(); $("msg").textContent = ""; }
     catch (e) { $("msg").textContent = "음성 인식 모델을 못 불러왔어요. 새로고침해 주세요. (" + (e && e.message || e) + ")"; return false; }
     try { await startMic(); }
     catch (e) {
@@ -317,8 +328,17 @@
   let phon = null, phonLoading = null;
   const PHON_THR = -1.3;   // per written phone: how far from what the recognizer heard
   function loadPhonModel() {
-    if (!phonLoading) phonLoading = Phon.loadPhon(ort, new URL("lib/zipa.int8.onnx", location.href).href).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
+    if (!phonLoading) phonLoading = fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got, total) => prep(`준비 중… 발음 확인 모델 ${Math.round(got / 1e6)}${total ? "/" + Math.round(total / 1e6) : ""}MB`))
+      .then((bytes) => Phon.loadPhon(ort, bytes)).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
     return phonLoading;
+  }
+  async function fetchBytes(url, onProg) {
+    const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status);
+    const total = +r.headers.get("content-length") || 0;
+    if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
+    const rd = r.body.getReader(), parts = []; let got = 0, last = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (got - last > 1e6) { last = got; onProg(got, total); } }
+    const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
   }
   async function phonCheck(s, r) {          // null = could not check
     if (!phon) return null;
@@ -330,8 +350,7 @@
   async function phonTest() {
     usePreset = true;
     if (!(await openMic())) return;
-    $("msg").textContent = "발음 확인 모델 받는 중… (처음 한 번, 약 70MB)";
-    await loadPhonModel();
+    if (!phon) { $("msg").textContent = "발음 확인 모델 받는 중… 조금만 기다려 주세요"; await loadPhonModel(); }
     if (!phon) { $("msg").textContent = "발음 확인 모델을 못 받았어요. 새로고침해 주세요."; return; }
     mode = "phontest"; $("hud").hidden = true;
     show(`<h2>글자 확인 테스트</h2>
@@ -371,7 +390,7 @@
   async function begin(useSaved) {
     usePreset = false;
     if (!(await openMic())) return;
-    if (!useSaved) { $("msg").textContent = "발음 확인 모델 받는 중… (처음 한 번, 약 70MB)"; await loadPhonModel(); $("msg").textContent = ""; }
+    if (!useSaved && !phon) { $("msg").textContent = "발음 확인 모델 받는 중… 조금만 기다려 주세요"; await loadPhonModel(); $("msg").textContent = ""; }
     if (useSaved && restore()) { loadVoices(); return startGame(); }
     calibrate();
   }
@@ -810,5 +829,7 @@
   resetStage();
   requestAnimationFrame(loop);
   title();
+  ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
+  preloadAll();
   window.__uaak = { get log() { return diag.log; }, voices, playVoice, bank, get engine() { return engine; }, get P() { return P; }, get mode() { return mode; }, get crates() { return crates.filter((c) => !c.broken).length; }, get crateList() { return crates; }, on, SOUNDS };
 })();
