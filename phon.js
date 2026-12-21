@@ -102,11 +102,12 @@
     }
     return Math.max(D[n - 1], n > 1 ? D[n - 2] : NEG);
   }
-  function score(L, text) {   // 0 = exactly what the recognizer heard; more negative = further from it
-    let free = 0, ns = 0; for (const r of L) { let m = -1e9; for (const v of r) if (v > m) m = v; free += m; if (Math.exp(r[0]) < 0.5) ns++; }
-    ns = Math.max(1, ns); let best = -1e9;
-    for (const u of variants(units(text))) best = Math.max(best, (viterbi(L, u) - free) / ns);
-    return best;
+  const WB = TID["▁"];
+  function score(L, text) {   // 0 = exactly what the recognizer heard; more negative = further from it (per written phone)
+    let free = 0; for (const r of L) { let m = -1e9; for (const v of r) if (v > m) m = v; free += m; }
+    let best = -1e9, nu = 1;
+    for (const u of variants(units(text))) { const d = viterbi(L, u) - free; if (d > best) { best = d; nu = Math.max(1, u.filter((x) => !(x.length === 1 && x[0] === WB)).length); } }
+    return best / nu;
   }
   // is it the asked sound? clear enough, and closer to it than to any other sound of the set
   function judge(L, target, all, thr) {
@@ -114,6 +115,11 @@
     const heard = all.reduce((a, b) => (s[a] >= s[b] ? a : b));
     return { ok: s[target] >= thr && s[target] >= other, score: s[target], heard, scores: s };
   }
-  const api = { fbank, to16k, loadPhon, toIPA, units, score, judge, TOK };
+  function heard(L) {        // what the recognizer itself wrote down (best phone per frame, repeats and blanks removed)
+    let out = "", prev = -1;
+    for (const r of L) { let b = 0; for (let i = 1; i < r.length; i++) if (r[i] > r[b]) b = i; if (b !== prev && b !== 0 && TOK[b] !== "▁") out += TOK[b]; prev = b; }
+    return out;
+  }
+  const api = { fbank, to16k, loadPhon, toIPA, units, score, judge, heard, TOK };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Phon = api;
 })(typeof window !== "undefined" ? window : globalThis);

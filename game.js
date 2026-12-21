@@ -213,6 +213,7 @@
       <div class="test">${SOUNDS.map((s) => `<div><b>${s.key}${s.long ? "~" : "!"}</b><small>${s.rom}<br>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="'${s.key}' 예시 듣기">▶ 예시</button></div>`).join("")}</div>
       <div class="row"><button class="go" id="b1" type="button">바로 시작</button><button id="b6" type="button">실전 테스트 (20번)</button></div>
       <div class="row"><button class="go" id="b2" type="button">${saved ? "내 따라하기로 시작" : "따라하기로 시작 (새 방식)"}</button>${saved ? '<button id="b7" type="button">따라하기 다시</button>' : ""}</div>
+      <div class="row"><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
       <p class="small kb">마이크가 없으면 키보드로도 돼요: → 우, ← 이, 스페이스 벧(Shift는 크게), X 팍 <button id="b3" type="button">키보드로 하기</button></p>
       <p class="small">발음 확인: <a href="https://github.com/lingjzhu/zipa" target="_blank" rel="noopener">ZIPA</a> (Zhu et al. 2025, CC BY 4.0) · 목소리 감지: Silero VAD (MIT)</p>`);
@@ -221,6 +222,7 @@
     $("b6").onclick = () => beginPreset(drill);
     $("b2").onclick = () => begin(!!saved);
     if ($("b7")) $("b7").onclick = () => begin(false);
+    $("b8").onclick = phonTest;
     $("b3").onclick = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); keyboardOnly = true; startGame(); };
   }
   let keyboardOnly = false;
@@ -248,7 +250,7 @@
   async function beginPreset(next) { usePreset = true; if (await openMic()) next(); }
   // 글자로 확인: a universal phone recognizer checks that each take is the written sound (any sound, nothing per word)
   let phon = null, phonLoading = null;
-  const PHON_THR = -0.8;
+  const PHON_THR = -1.3;   // per written phone: how far from what the recognizer heard
   function loadPhonModel() {
     if (!phonLoading) phonLoading = Phon.loadPhon(ort, new URL("lib/zipa.int8.onnx", location.href).href).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
     return phonLoading;
@@ -258,6 +260,48 @@
     const v = cut(r, 0.1, 0.15); if (!v || !v.data.length) return null;
     const L = await phon(Phon.to16k(v.data, v.rate));
     return Phon.judge(L, s.say || s.key, SOUNDS.map((x) => x.say || x.key), PHON_THR);
+  }
+  // 글자 확인 테스트: type anything, say it, see whether it is heard as what you typed
+  async function phonTest() {
+    usePreset = true;
+    if (!(await openMic())) return;
+    $("msg").textContent = "발음 확인 모델 받는 중… (처음 한 번, 약 70MB)";
+    await loadPhonModel();
+    if (!phon) { $("msg").textContent = "발음 확인 모델을 못 받았어요. 새로고침해 주세요."; return; }
+    mode = "phontest"; $("hud").hidden = true;
+    show(`<h2>글자 확인 테스트</h2>
+      <p class="small">아무 말이나 적고, 그 말을 소리 내 보세요. 적은 글자처럼 들리는지 보여 줘요.<br>게임처럼 우·이·팍·벧과도 비교해서, 그쪽에 더 가까우면 틀렸다고 해요. 쉼표로 여러 개를 적을 수도 있어요(예: 우레렉,바나나).</p>
+      <div class="row"><input id="pt" type="text" value="우레렉" autocomplete="off" style="font-size:1.3em;padding:.4em .6em;border-radius:10px;border:2px solid #1e1b2e;width:min(70vw,320px)"></div>
+      <p>예상 발음: <b id="pipa"></b></p>
+      <div class="bar"><i id="lb"></i><u id="lt"></u></div>
+      <p class="msg" id="msg">소리 내 보세요</p>
+      <div id="plog" class="small" style="text-align:left;max-height:40vh;overflow:auto"></div>
+      <div class="row"><button id="dg" type="button">진단 저장</button><button id="back" type="button">처음 화면</button></div>`);
+    levelBar("lb", "lt");
+    const words = () => $("pt").value.split(/[,，]/).map((w) => w.trim()).filter(Boolean);
+    const showIpa = () => { $("pipa").textContent = words().map((w) => `${w} → [${Phon.toIPA(w).ipa}]`).join("   ") || "(글자를 적어 주세요)"; };
+    $("pt").oninput = showIpa; showIpa();
+    let live = true; const lines = [];
+    $("back").onclick = () => { live = false; engine.cancelRecord(); title(); };
+    $("dg").onclick = () => saveDiag();
+    const listen = () => { if (!live || mode !== "phontest") return; engine.record(async (r) => {
+      if (!live || mode !== "phontest") return;
+      const ws = words(); if (!ws.length) return listen();
+      $("msg").textContent = "확인 중…";
+      const v = cut(r, 0.1, 0.15), L = v && v.data.length ? await phon(Phon.to16k(v.data, v.rate)) : null;
+      if (!L) { $("msg").textContent = "다시 해 보세요"; return listen(); }
+      // the typed words compete with the game's own sounds, as a sound of the game would
+      const all = [...new Set([...ws, ...SOUNDS.map((x) => x.key)])], sc = all.map((w) => ({ w, s: Phon.score(L, w), mine: ws.includes(w) })).sort((a, b) => b.s - a.s);
+      const best = sc[0], ok = best.mine && best.s >= PHON_THR, heard = Phon.heard(L), top = sc.find((x) => x.mine);
+      const head = ok ? (ws.length === 1 ? `✓ '${best.w}' 맞아요` : `✓ '${best.w}'로 들려요`)
+        : !best.mine && best.s >= PHON_THR ? `✗ '${top.w}'보다 '${best.w}'에 더 가까워요` : `✗ '${top.w}'${ro(top.w)} 안 들려요`;
+      $("msg").textContent = head;
+      lines.unshift(`<div>${head} · 점수 ${top.s.toFixed(2)} (기준 ${PHON_THR}) · 들린 발음 [${heard}] · ${sc.slice(0, 5).map((x) => `${x.w} ${x.s.toFixed(1)}`).join(", ")}</div>`);
+      $("plog").innerHTML = lines.slice(0, 30).join("");
+      note({ ev: "phontest", t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), words: ws, scores: sc.map((x) => [x.w, +x.s.toFixed(2)]), heard, ok });
+      listen();
+    }); };
+    listen();
   }
   async function begin(useSaved) {
     usePreset = false;
