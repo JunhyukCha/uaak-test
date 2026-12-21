@@ -16,7 +16,7 @@
   // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
   const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
   let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "preset-1 (e4) / follow-1";
+  const MODEL_VER = "preset-1 (e4) / follow-2";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -259,13 +259,14 @@
       note({ ev: "tune", confused });
       if (!confused.length) break;
       const c = confused[0], i = SOUNDS.findIndex((s) => s.key === c.label);
-      await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 너무 비슷해요.`, `'${c.label}'만 한 번 더 할게요. '${c.as}'랑 확실히 다르게!`);
+      await notice(`'${c.label}' 소리가 '${c.as}' 소리랑 너무 비슷해요.`, `'${c.label}'만 3번 다시 할게요. '${c.as}'${rang(c.as)} 확실히 다르게!`);
       await teach(i);
     }
     bank.tune();
     save(); saveVoices();
     testScreen();
   }
+  const rang = (w) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? "이랑" : "랑"; };   // 벧이랑 / 우랑
   function notice(h, p) {
     return new Promise((done) => {
       show(`<h2>${h}</h2><p>${p}</p><div class="row"><button class="go" id="b1" type="button">좋아요</button></div>`);

@@ -30,6 +30,8 @@
 - 목소리 시작·끝: [Silero VAD](https://github.com/snakers4/silero-vad) v5 (MIT), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT)로 브라우저에서 실행
 - `lib/fingerprint.onnx`: 이 게임용으로 학습한 작은 네트워크(40만 파라미터). 8개 언어·약 13만 개 녹음(Speech Commands 학습셋, MSWC 아랍어·중국어·인도네시아어·몽골어·조지아어·타밀어·베트남어)을 잡음·울림을 섞어 학습, "같은 소리면 가까운 128개 숫자"를 냄
 - 이어서 말하기(우~이~, 우~팍)와 길게 끄는 소리는 보정 없는 방식과 같은 방법으로 자름
+  - 길게 끄는 우~/이~ 바로 뒤에 붙은 짧은 소리(우~벧): 0.13/0.2/0.28초 중 가장 확실했던 순간으로 보고, 다른 소리들보다 3배 이상 확실하면 받음(앞의 우~ 자체는 경쟁 상대에서 뺌)
+- "너무 비슷해요" 검사: 판정 모델이 그 따라하기를 다른 소리라고 확실히 볼 때만 다시 시킴
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 
 `lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `rnnoise.js`, `ex_*.mp3`(예시 소리).

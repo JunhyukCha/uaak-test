@@ -11,7 +11,7 @@
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
     stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
-    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45,
+    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1,
   };
 
   // ---------- fixed tables ----------
@@ -237,7 +237,7 @@
     return 1 / (1 + Math.exp(-r));
   }
   function createFollowBank(longNames, model) {
-    const bank = {}; let stats = {}, peakMean = -20; const peaks = [];
+    const bank = {}; let stats = {}, peakMean = -20; const peaks = [], memo = new Map();
     const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
     const selfQ = (t, nf) => { const pad = []; for (let i = 0; i < P.pre; i++) pad.push(t[0]); return pad.concat(t.slice(0, nf)); };
     const api = {
@@ -267,12 +267,15 @@
               fSpread: fs.length ? fs.reduce((a, b) => a + b) / fs.length : 5, sib: isFinite(es) ? es : 1, dur: durs.length ? durs.reduce((a, b) => a + b) / durs.length : 0.3 };
           }
         }
-        // a take that matches another sound better than its own (by the first distance): record that sound again
+        // a take the judge itself would clearly call another sound (left out of its own set): record that sound again.
+        // Only clear cases: 팍 and 벧 always share a bit, that alone is fine.
         const confused = [], D = P.stages[1], nf = nfOf(D);
-        all.forEach((a) => {
-          let best = null, bd = 9;
-          all.forEach((b) => { if (a === b) return; const d = cosDtw(a.x.t.slice(0, nf), b.x.t.slice(0, Math.min(b.x.t.length, nf + 15))); if (d < bd) { bd = d; best = b.l; } });
-          if (best && best !== a.l) confused.push({ label: a.l, as: best, take: a.i });
+        if (api.model) all.forEach((a) => {
+          const pad = []; for (let i = 0; i < P.pre; i++) pad.push(a.x.t[0]);
+          const q = { c: pad.concat(a.x.t.slice(0, nf)), e: a.x.e ? a.x.e[D] : null, m: { pre: P.pre, peak: a.x.peak, maxP: a.x.maxP, split: 0, loudN: a.x.loud ? a.x.loud[D] : nf, nf } };
+          const rows = api.features(q, D, a.x); if (!rows) return;
+          const ps = rows.map((r) => ({ l: r.l, p: gbm(api.model, r.x) })).sort((u, v) => v.p - u.p), own = (ps.find((x) => x.l === a.l) || { p: 0 }).p;
+          if (ps[0].l !== a.l && ps[0].p >= own + 0.3) confused.push({ label: a.l, as: ps[0].l, take: a.i });
         });
         return { confused, spread: stats };
       },
@@ -316,10 +319,21 @@
       judge(q, D) {
         const rows = api.features(q, D); if (!rows) return null;
         if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r) => ({ l: r.l, x: r.x })) });
-        const ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 })).sort((a, b) => b.p - a.p);
+        let ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 }));
+        const afterHeld = q.m && q.m.prev && api.isLong(q.m.prev);   // a part cut off right after a held 우~/이~
+        if (P.fMemo && afterHeld) {
+          const key = q.m.t.toFixed(2), seen = memo.get(key) || {};
+          ps = ps.map((x) => ({ l: x.l, p: Math.max(x.p, seen[x.l] || 0) })); ps.forEach((x) => (seen[x.l] = x.p));
+          memo.set(key, seen); if (memo.size > 30) memo.delete(memo.keys().next().value);
+        }
+        ps.sort((a, b) => b.p - a.p);
         const p1 = ps[0].p, p2 = ps.length > 1 ? ps[1].p : 0;
+        // after a held sound, that sound itself is no rival (if it wins, the held sound simply goes on)
+        const prev = q.m && q.m.prev, rival = ps.filter((x, i) => i > 0 && x.l !== prev), p2c = rival.length ? rival[0].p : 0;
         return { l: ps[0].l, d1: 1 - p1, d2: 1 - p2, lim: 1 - P.fOk, inter: 0, p: p1, none: 0,
-          sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: p1 >= P.fHint };
+          sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: p1 >= P.fHint,
+          // a new sound straight after another (우~벧): it only has to stand out clearly from the other sounds
+          cutOk: prev && api.isLong(prev) ? p1 >= P.fCutFloor && p1 >= P.fCutRatio * p2c : p1 >= P.fOk && p1 - p2 >= P.pGap && p1 >= api.cutNeed(prev) };
       },
     };
     return api;
@@ -427,7 +441,7 @@
       let e = null;
       if (embedRun && P.metric !== "dtw") { const [x, m] = embInput(s, D); e = await embedRun(x, m); }
       const nf = nfOf(D); let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
-      return { c, e, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100 } };
+      return { c, e, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
     }
     function onFrame(k, db) {
       const s = seg;
@@ -519,7 +533,7 @@
           // (word endings like the t of "eight" are short bursts)
           let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
           const need = bank.cutNeed ? bank.cutNeed(pv.label) : pv.label === "-" || pv.label === "?" ? P.pSure : P.pOkCut;
-          const v = (r.ok || r.sure) && 1 - r.d1 >= need && loudN >= P.cutMinLoud ? r.l : "-";
+          const v = (r.cutOk !== undefined ? r.cutOk : (r.ok || r.sure) && 1 - r.d1 >= need) && loudN >= P.cutMinLoud ? r.l : "-";
           emit({ type: "cut", t: s.k0 / 100, l: r.l, p: 1 - r.d1, none: r.none, prev: pv.label, stage: s.stage });
           const sameShort = !bank.isLong(pv.label) && v === pv.label && s.k0 - pv.k0 < P.sameShortGap;   // the tail of one 팍 is not a second 팍
           if (sameShort) { s.decided = "-"; if (!pv.done) { pv.done = true; pv.finish(); } }
