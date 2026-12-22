@@ -1,0 +1,5 @@
+# the helpers of the director flow (docs/studio.md) break with Windows line endings
+*.sh text eol=lf
+*.awk text eol=lf
+*.tsv text eol=lf
+.claude/**/*.md text eol=lf
