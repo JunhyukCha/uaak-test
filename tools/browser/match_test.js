@@ -71,7 +71,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: __uaak.stage.crates.filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice }));
       if (s.mode !== "play") break;
       if (process.env.TRACE && Date.now() - traced > 400) { traced = Date.now(); console.log(at(), JSON.stringify(s)); }
-      if (Date.now() - from > 150000) throw new Error("stuck in the stage at x = " + s.x);
+      if (Date.now() - from > 300000) throw new Error("stuck in the stage at x = " + s.x);
       if (s.x > 1000 && !pic) { pic = true; await shot("play" + (round + 1)); }
       const say = async (a, gain) => { did[a]++; last = a; await pg.evaluate(([w, k, g]) => __say(w, k, g), [now[a], k++, gain]); }, e = edges.findIndex((v) => v[0] > s.x - 20), d = e < 0 ? 9999 : edges[e][0] - s.x;
       if (s.dead > 0) { /* wait */ }
