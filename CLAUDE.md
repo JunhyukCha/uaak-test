@@ -9,6 +9,7 @@
 
 - 쉬운 한국어로 짧게. "좋아졌다 / 별로다"를 먼저 말하고 숫자는 그다음.
 - 바꾼 건 실제 사이트에서 확인한 뒤에 됐다고 말하기.
+- 해 본 느낌을 말해 주면 `.claude/skills/playtest/SKILL.md` 순서로 정리하기. 좋았던 것과 싫었던 것은 `design/keep.md`에 있고, **좋았던 것은 묻지 않고 바꾸지 않기.** `config.js` 숫자를 바꾼 뒤에는 `node tools/test/keep_test.js`.
 
 ## 꼭 지킬 것
 
