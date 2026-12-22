@@ -2,7 +2,8 @@
 // No screen, no sound and no microphone in here: what happened is told through fx(name, player, data). Also runs in node (tools/test/).
 (function (root) {
   "use strict";
-  const H = 540, GY = 440, R = 26, G = 2300;     // view height, ground level, blob radius, gravity
+  const { tune } = root.Config || require("./config.js");     // how it feels: jump heights, speeds, gravity
+  const H = 540, GY = 440, R = 26;               // view height, ground level, blob radius
   const LEVELS = [{
     ground: [[-600, 900], [1020, 1780], [1980, 3500]],
     blocks: [[2380, 2600, 120]],                  // x0, x1, height: a step to jump onto
@@ -31,7 +32,8 @@
       return out;
     }
     function jump(p, loud) {
-      p.vy = -(650 + 420 * loud); p.vx *= 1.1; p.ground = false; p.coyote = 0; p.squash = -0.6; fx("jump", p, loud);
+      const v = (h) => Math.sqrt(2 * tune.gravity * h), low = v(tune.jump_small);      // the speed that gets that high
+      p.vy = -(low + (v(tune.jump_big) - low) * loud); p.vx *= 1.1; p.ground = false; p.coyote = 0; p.squash = -0.6; fx("jump", p, loud);
     }
     // what each sound does
     function command(i, id, loud) {
@@ -58,11 +60,11 @@
         return;
       }
       // walking follows the held sound; once it stops the blob keeps sliding a little, so "우~~~ 벧!" carries over a gap
-      if (p.walk) { const target = p.walk * (180 + 240 * p.loud); p.vx += (target - p.vx) * Math.min(1, dt * 7); }
-      else if (p.ground && p.dash <= 0) p.vx *= Math.pow(0.4, dt);
+      if (p.walk) { const target = p.walk * (tune.walk_slow + (tune.walk_fast - tune.walk_slow) * p.loud); p.vx += (target - p.vx) * Math.min(1, dt * tune.walk_grip); }
+      else if (p.ground && p.dash <= 0) p.vx *= Math.pow(tune.slide, dt);
       else p.vx *= Math.pow(0.7, dt);
-      if (p.dash > 0) { p.dash -= dt; p.vx = p.face * 640; }
-      p.vy += G * dt;
+      if (p.dash > 0) { p.dash -= dt; p.vx = p.face * tune.butt_speed; }
+      p.vy += tune.gravity * dt;
       const box = () => ({ x: p.x - R, y: p.y - R, w: 2 * R, h: 2 * R });
       const S = solids();
       p.x += p.vx * dt;
@@ -81,7 +83,7 @@
     }
     function moveCrates(dt) {     // crates fall onto whatever is below them
       const S = solids();
-      for (const c of crates) { if (c.broken) continue; c.vy += G * dt; c.y += c.vy * dt;
+      for (const c of crates) { if (c.broken) continue; c.vy += tune.gravity * dt; c.y += c.vy * dt;
         for (const s of S) { if (s === c || s.broken) continue; if (overlap(c, s) && c.vy > 0) { c.y = s.y - c.h; c.vy = 0; } } }
     }
     function step(dt) {
@@ -94,7 +96,7 @@
         if (p.dead > 0) continue;
         for (const s of stars) if (s.by < 0 && Math.hypot(s.x - p.x, s.y - p.y) < R + STAR_R) { s.by = p.i; p.stars++; fx("star", p, s); }
         for (let i = level.checkpoints.length - 1; i >= 0; i--) if (p.x > level.checkpoints[i] - 20) { p.check = Math.max(p.check, i); break; }
-        if (p.y > H + 160) { p.dead = 0.8; p.falls++; fx("fall", p); }
+        if (p.y > H + 160) { p.dead = tune.respawn; p.falls++; fx("fall", p); }
         if (p.x > level.goal && !p.goalT) { p.goalT = t; fx("goal", p); }
       }
     }
@@ -103,6 +105,6 @@
       get done() { return players.every((p) => p.goalT > 0); },
       results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown })) };
   }
-  const api = { LEVELS, H, GY, R, G, STAR_R, createStage };
+  const api = { LEVELS, H, GY, R, STAR_R, createStage };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Stage = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -9,6 +9,7 @@
 
 - 쉬운 한국어로 짧게. "좋아졌다 / 별로다"를 먼저 말하고 숫자는 그다음.
 - 바꾼 건 실제 사이트에서 확인한 뒤에 됐다고 말하기.
+- 해 본 느낌을 말해 주면 `.claude/skills/playtest/SKILL.md` 순서로 정리하기. 좋았던 것과 싫었던 것은 `design/keep.md`에 있고, **좋았던 것은 묻지 않고 바꾸지 않기.** `config.js` 숫자를 바꾼 뒤에는 `node tools/test/keep_test.js`.
 
 ## 꼭 지킬 것
 
@@ -55,15 +56,23 @@
 | `game.js` | 화면(처음, 단어 받기, 따라하기, 점수), 마이크, 그리기, 글자 확인 테스트, 진단 저장 |
 | `words.js` | 단어 100개, 동작마다 새 말 뽑기, 친구가 적은 말 검사(너무 비슷함·너무 김) |
 | `match.js` | 한 게임의 판 순서와 점수 |
+| `config.js` | 점프 높이, 속도, 중력처럼 **느낌을 정하는 숫자** 전부. `stage.js`가 `tune.이름`으로 읽음. 소리 판정 숫자는 여기 넣지 않기 |
+| `tune.js` | 조절판. `config.js` 숫자를 게임하면서 슬라이더로 바꿈. "저장"은 그 브라우저에만 남음 |
 | `stage.js` | 스테이지와 캐릭터 움직임. 화면도 마이크도 모름. 명령만 받음 |
 | `voice.js` | 소리 엔진: 목소리 시작 찾기, 이어 말하기 자르기, 따라하기 판정(`createFollowBank`) |
 | `phon.js` | 글자 검사: 한글 → 발음 기호, 들린 소리 → 한글(`toHangul`) |
+| `.claude/rules/` | 코딩 규칙 4개(게임 동작, 화면, 시험, 소리 엔진). 그 파일을 읽거나 고칠 때 자동으로 읽힘 |
 | `lib/` | 모델과 실행 라이브러리. 출처와 라이선스는 `README.md` |
 | `tools/` | 학습·시험 코드. 쓰는 법은 `tools/README.md` |
+| `.claude/skills/` | 일할 때 읽는 지시사항. 목록에 안 떠도 그 일을 하기 전에 `SKILL.md`를 읽기: 스테이지 `stage-design`, 재미·점수 `fun-and-score`, 효과음 `game-sound` |
 
 소리 하나가 지나가는 길: 마이크 → Silero VAD로 시작 찾기 → 0.13 / 0.2 / 0.28초에 판정 → `follow.json`이 "따라하기 때 그 소리와 같은가"를 확률로 답함 → 동작. 따라하기 때만 ZIPA가 "적은 글자로 들리는가"를 따로 검사.
 
+**그림:** 색, 선, 캐릭터 모습의 기준은 `design/art.md`. 그림이나 화면을 바꾸기 전에 `.claude/skills/game-art/SKILL.md` 읽기. 아트 AI는 둘: 그림체와 색을 보는 아트 감독 `art-director`, 효과(먼지, 반짝임)와 속도를 보는 테크니컬 아티스트 `technical-artist`(`.claude/agents/`). 둘 다 `design/art.md`를 먼저 읽게 하고, 답은 쉬운 한국어로 옮기기.
+
 빌드 과정 없음. `python3 -m http.server`로 열면 됨. 기록은 브라우저 콘솔의 `__uaak.log`. 규칙 시험은 `node tools/test/rules_test.js`(1초), 목소리로 한 게임 끝까지는 `tools/browser/match_test.js`.
+
+**조절판:** 게임 중 "조절판" 버튼이나 `` ` `` 키. 사용자가 "우아악벧 조절판"으로 시작하는 글을 붙여 넣으면 그 숫자를 `config.js`의 `value`에 적고 규칙 시험을 돌림. 시험은 `node tools/browser/tune_test.js`. 멀티를 붙이면 모두 같은 숫자로 해야 하니 그때는 꺼야 함.
 
 ## 배포
 

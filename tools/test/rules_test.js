@@ -1,5 +1,5 @@
 // The rules without a browser: words, rounds and points, the stage with one and two players.   node tools/test/rules_test.js
-const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js");
+const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), { CONFIG } = require("../../config.js");
 const test = (name, f) => { f(); console.log("ok  " + name); };
 
 test("a new word is always easy to tell from the other three, and never one used before", () => {
@@ -45,7 +45,7 @@ S.LEVELS.forEach((level, n) => {
   });
   test(`stage ${n + 1}: every star is over ground or a gap a jump can reach`, () => {
     for (const [x, h] of level.stars) {
-      const under = level.blocks.find(([a, b]) => x > a && x < b), top = h - (under ? under[2] : 0), max = (650 + 420) ** 2 / (2 * S.G) + S.R + S.STAR_R;   // loudest jump
+      const under = level.blocks.find(([a, b]) => x > a && x < b), top = h - (under ? under[2] : 0), max = CONFIG.jump_big.value + S.R + S.STAR_R;   // loudest jump
       assert(top > 0 && top < max + S.R, `star at ${x}`);
     }
   });

@@ -692,7 +692,7 @@
   function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0", plank: false }); }
   function planks(c, face) { for (let i = 0; i < 7; i++) parts.push({ x: c.x + 32, y: c.y + 32, vx: (Math.random() - 0.3) * 520 * face, vy: -200 - Math.random() * 420, r: 0, a: Math.random() * 6, va: (Math.random() - 0.5) * 18, life: 1.2, plank: true }); }
   function stepFx(dt) {
-    for (const p of parts) { p.life -= dt; p.vy += (p.plank ? Stage.G : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
+    for (const p of parts) { p.life -= dt; p.vy += (p.plank ? Config.tune.gravity : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
     parts = parts.filter((p) => p.life > 0);
     for (const b of bubbles) b.t += dt; bubbles = bubbles.filter((b) => b.t < 0.9);
   }
