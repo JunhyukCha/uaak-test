@@ -27,8 +27,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .meter{width:96px;height:22px;border:3px solid var(--ink);border-radius:12px;background:var(--paper);overflow:hidden;box-shadow:3px 3px 0 var(--ink);position:relative}
 .meter i{position:absolute;inset:0 auto 0 0;width:0;background:var(--leaf)}
 .meter u{position:absolute;top:0;bottom:0;width:3px;background:var(--tomato)}
-.tools{margin-left:auto;display:flex;gap:6px;pointer-events:auto}
+.tools{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;pointer-events:auto}
 .tools button,.card button{background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:6px 12px 4px;box-shadow:3px 3px 0 var(--ink);min-height:44px}
+.tools button{white-space:nowrap}
 .tools button:active,.card button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
 #stat{background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:4px 10px 2px;box-shadow:3px 3px 0 var(--ink);font-size:15px}
 </style>
@@ -36,14 +37,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 <div id="hud" hidden>
   <div class="meter" title="마이크 소리 크기"><i id="lvl"></i><u id="thr"></u></div>
   <div class="chips" id="chips"></div>
-  <div id="stat">추락 0 · 0.0초</div>
+  <div id="stat"></div>
   <div class="tools"><button id="judge" type="button">판정: 보통</button><button id="diag" type="button">진단 저장</button><button id="recal" type="button">다시 보정</button><button id="restart" type="button">처음부터</button></div>
 </div>
 
 <style>
 #overlay{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(30,27,46,.35)}
 #overlay[hidden]{display:none}
-.card{width:min(560px,100%);background:var(--paper);border:4px solid var(--ink);border-radius:26px;box-shadow:8px 8px 0 var(--ink);padding:26px 24px 22px;text-align:center}
+.card{width:min(560px,100%);background:var(--paper);border:4px solid var(--ink);border-radius:26px;box-shadow:8px 8px 0 var(--ink);padding:26px 24px 22px;text-align:center;max-height:100%;overflow-y:auto;word-break:keep-all;overflow-wrap:break-word}
 .card h1{font-size:46px;line-height:1.05;margin:0 0 6px;font-weight:400;letter-spacing:-.5px}
 .card h1 em{font-style:normal;color:var(--tomato)}
 .card h2{font-size:30px;line-height:1.1;margin:0 0 8px;font-weight:400}
@@ -51,7 +52,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 .card .small{font-size:14px}
 .card .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
 .card .go{background:var(--tomato);color:#fff;font-size:21px;padding:8px 22px 6px}
-.big{font-size:min(120px,26vw);line-height:1;margin:6px 0 2px;color:var(--tomato);transition:transform .1s}
+.card .alt{background:#2f7de1}
+.card details{margin-top:14px}
+.card summary{cursor:pointer;font-size:15px;color:#4a4560;min-height:32px}
+.sheet{display:grid;grid-template-columns:1fr auto;gap:4px 16px;max-width:340px;margin:12px auto;padding:10px 16px 8px;border:3px solid var(--ink);border-radius:14px;background:#fff;text-align:left}
+.sheet dd{margin:0;text-align:right}
+.sheet small{color:#4a4560;font-size:13px}
+#nw{font:inherit;font-size:30px;text-align:center;padding:.25em .5em .15em;border-radius:14px;border:3px solid var(--ink);width:min(70vw,300px);background:#fff;color:inherit}
+.big{--n:3;font-size:min(120px,calc(480px / var(--n)),calc(78vw / var(--n)));white-space:nowrap;line-height:1;margin:6px 0 2px;color:var(--tomato);transition:transform .1s}
 .big.pop{transform:scale(1.18) rotate(-4deg)}
 .act{font-size:22px}
 .dots{display:flex;gap:12px;justify-content:center;margin:12px 0 4px}
@@ -65,6 +73,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .test div{border:3px solid var(--ink);border-radius:14px;padding:6px 2px 4px;background:#fff}
 .test div b{display:block;font-size:34px;font-weight:400;line-height:1.1}
 .test div.hit{background:var(--sun)}
+.test div.new{border-color:var(--tomato)}
+.test div b.long{font-size:22px;line-height:1.7;overflow-wrap:anywhere}
 .test small{font-size:13px;color:#4a4560}
 .test .play{display:block;margin:6px auto 0;min-height:36px;padding:3px 8px 1px;font-size:13px;border-width:2px;box-shadow:2px 2px 0 var(--ink)}
 @media (pointer:coarse){.kb{display:none}}
@@ -74,6 +84,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 <script src="lib/ort.wasm.min.js"></script>
 <script src="voice.js"></script>
 <script src="phon.js"></script>
+<script src="words.js"></script>
+<script src="match.js"></script>
+<script src="stage.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

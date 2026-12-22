@@ -50,12 +50,17 @@ Playwright로 실제 페이지를 열고 가짜 마이크에 녹음을 흘려 �
 
 | 파일 | 확인하는 것 |
 | --- | --- |
+| `match_test.js` | **한 게임 전체를 목소리로**(친구가 적은 말 → 3번 외치기 → 스테이지 → 점수, 4판). Speech Commands 시험 녹음 폴더를 줌: `node browser/match_test.js <폴더> [말한 사람]`. 5분쯤 걸림 |
 | `heard_test.py` | 따라하기 전체. 검사를 일부러 고장 내도 안 멈추는지 |
 | `hang_test.py` | 새로고침을 반복해도 "확인 중…"에서 안 멈추는지 |
 | `words_test.py` | 단어 직접 적기 → 따라하기 → 게임 |
 | `phontest2.py` | 글자 확인 테스트를 세 번 드나들어도 되는지 |
 | `preload_test.py` | 페이지를 열면 모델을 바로 받는지 |
 | `roll_test.py` | 🎲 다시 뽑기 |
+
+## 규칙 시험 (`test/`)
+
+`node tools/test/rules_test.js`: 단어 뽑기와 검사, 판 순서, 점수, 스테이지를 끝까지 갈 수 있는지, 캐릭터 두 명도 되는지. 브라우저 없이 1초.
 
 ## 폴더
 

@@ -9,7 +9,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)[:300])); pg.on("console", lambda m: errs.append("console:" + m.text[:200]) if m.type == "error" else None)
     pg.goto(URL); pg.wait_for_selector("#b2")
     print("title:", pg.evaluate("() => document.getElementById('card').innerText").replace("\n", " | ")[:400])
-    t0 = time.time(); pg.click("#b2"); seen = set()
+    t0 = time.time(); pg.click("#b9"); seen = set()
     while time.time() - t0 < 200:
         txt = pg.evaluate("() => document.getElementById('card').innerText")
         head = txt.split("\n")[0][:60]
@@ -22,10 +22,10 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/follow_test_screen.png")
     print("takes:", [ (e.get("key"), e.get("phon"), e.get("phonHeard"), e.get("err")[:20] if e.get("err") else "") for e in pg.evaluate("() => window.__uaak.log.filter((e) => e.ev === \"take\")")]); print("follow-along done in", round(time.time() - t0, 1), "s; takes:", pg.evaluate("() => Object.fromEntries(Object.entries(window.__uaak.bank.bank).map(([k, v]) => [k, v.length]))"),
           "model loaded:", pg.evaluate("() => !!window.__uaak.bank.model"))
-    pg.click("#b1"); pg.wait_for_function("() => window.__uaak.mode === 'play'", timeout=10000)
+    # listen on the test screen: the same four words, judged as in the stage
     pg.evaluate("() => { window.__ev = []; window.__uaak.on((e) => { if (e.type === 'sound') window.__ev.push([+(e.t).toFixed(2), e.label, e.guess, Math.round((e.at - e.t) * 1000)]); }); }")
     time.sleep(40)
-    ev = pg.evaluate("() => window.__ev"); print("sounds heard in play:", len(ev)); print(" ".join(f"{l}@{t}({ms}ms)" for t, l, g, ms in ev))
-    print("hud:", pg.inner_text("#chips").replace("\n", " "), "|", pg.inner_text("#judge"), "|", pg.inner_text("#recal"), "| P:", pg.evaluate("() => [Voice.P.fOk, Voice.P.fSure, Voice.P.fHint, Voice.P.fOkCut]"))
+    ev = pg.evaluate("() => window.__ev"); print("sounds heard:", len(ev)); print(" ".join(f"{l}@{t}({ms}ms)" for t, l, g, ms in ev))
+    print("P:", pg.evaluate("() => [Voice.P.fOk, Voice.P.fSure, Voice.P.fHint, Voice.P.fOkCut]"))
     pg.screenshot(path="/tmp/follow_play.png")
     print("errors", errs[:5]); b.close()

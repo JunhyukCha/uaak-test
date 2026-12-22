@@ -11,5 +11,5 @@ with sync_playwright() as p:
         if "완료" in s or "못" in s: break
         time.sleep(0.3)
     pg.click("#roll"); pg.fill("#w0", "벧"); pg.fill("#w1", "우~"); pg.fill("#w2", "이~"); pg.fill("#w3", "팍")
-    t1 = time.time(); pg.click("#b2"); pg.wait_for_function("() => document.getElementById('card').innerText.includes('조용히')", timeout=30000)
+    t1 = time.time(); pg.click("#b9"); pg.wait_for_function("() => document.getElementById('card').innerText.includes('조용히')", timeout=30000)
     print(f"시작 버튼 → 따라하기 화면까지 {time.time()-t1:.1f}s"); print("errors", errs); b.close()
