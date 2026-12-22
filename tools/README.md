@@ -60,7 +60,7 @@ Playwright로 실제 페이지를 열고 가짜 마이크에 녹음을 흘려 �
 
 ## 규칙 시험 (`test/`)
 
-`node tools/test/rules_test.js`: 단어 뽑기와 검사, 판 순서, 점수, 스테이지를 끝까지 갈 수 있는지, 캐릭터 두 명도 되는지. 브라우저 없이 1초.
+`node tools/test/rules_test.js`: 단어 뽑기와 검사, 판 순서, 점수, 스테이지를 끝까지 갈 수 있는지, 캐릭터 두 명도 되는지. 브라우저 없이 1초. `node tools/test/reach.js`는 지금 숫자로 얼마나 멀리, 높이 뛰는지 보여 줌.
 
 ## 폴더
 
