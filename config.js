@@ -1,4 +1,4 @@
-// Every number that decides how the blob feels, in one place: { value, min, max, step, label }. min/max/step are for the sliders of tune.js.
+// Every number that decides how the game feels, in one place: { value, min, max, step, label }. min/max/step are for the sliders of tune.js.
 // The stage reads them live through tune.<name>, so a number changed in the middle of a stage works at once.
 // Not in here: anything about hearing the voice. That is settled in the follow-along and never changes in a game.
 // The format is from Claude Code Game Studios (MIT, licenses/claude-code-game-studios-MIT.txt). Also runs in node (tools/test/).
@@ -15,6 +15,11 @@
     slide: { value: 0.4, min: 0, max: 0.95, step: 0.05, label: "멈춘 뒤 미끄러짐" },                             // the part of the speed left one second after the sound stops
     butt_speed: { value: 640, min: 200, max: 1200, step: 20, label: "박치기 속도" },
     respawn: { value: 0.8, min: 0.1, max: 3, step: 0.1, label: "떨어진 뒤 다시 나오는 시간 (초)" },
+    // the shouted words (shout.js): letter height in stage units, and how much of the screen they may take
+    shout_small: { value: 30, min: 14, max: 80, step: 1, label: "외친 말 크기 (작게 외칠 때)" },
+    shout_big: { value: 84, min: 20, max: 200, step: 1, label: "외친 말 크기 (크게 외칠 때)" },
+    shout_time: { value: 0.8, min: 0.3, max: 3, step: 0.1, label: "외친 말이 떠 있는 시간 (초)" },
+    shout_room: { value: 6, min: 1, max: 30, step: 1, label: "외친 말이 화면을 차지하는 한도 (%)" },             // all the words of all the players together
   };
   const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });     // tune.gravity is CONFIG.gravity.value, always the newest
   const api = { CONFIG, tune };

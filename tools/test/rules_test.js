@@ -1,5 +1,5 @@
 // The rules without a browser: words, rounds and points, the stage with one and two players.   node tools/test/rules_test.js
-const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), { CONFIG } = require("../../config.js");
+const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), Shout = require("../../shout.js"), { CONFIG } = require("../../config.js");
 const test = (name, f) => { f(); console.log("ok  " + name); };
 
 test("a new word is always easy to tell from the other three, and never one used before", () => {
@@ -56,4 +56,38 @@ S.LEVELS.forEach((level, n) => {
     for (let f = 0; f < 60 * 90 && !st.done; f++) { run(st, 0); run(st, 1); st.step(1 / 60); }
     assert(st.done); assert.strictEqual(a.stars + b.stars, st.stars.filter((s) => s.by >= 0).length); assert(st.results()[1].sec > st.results()[0].sec);
   });
+});
+// 외친 말, with letters as wide as they are high
+const area = { x0: 0, x1: 960, y0: 60, y1: 534 }, blob = (x, y = S.GY - S.R) => ({ x, y, face: 1 }), wide = (t) => [...t].length;
+const words = (say, players, sec = 0.3, walls = []) => { const sh = Shout.createShouts(wide); say(sh); for (let f = 0; f < sec * 60; f++) sh.step(1 / 60, players, area, walls); return sh; };
+test("a shout is as big as it is loud: from shout_small to shout_big", () => {
+  const size = (loud, text = "벧") => words((s) => s.say(0, text, { loud }), [blob(400)]).list[0].size;
+  assert.strictEqual(size(0), CONFIG.shout_small.value); assert.strictEqual(size(0.5), (CONFIG.shout_small.value + CONFIG.shout_big.value) / 2); assert.strictEqual(size(1), CONFIG.shout_big.value);
+  for (const t of ["벧", "꾸엑", "코딱지", "우레레렉"]) for (let l = 0; l < 1; l += 0.05) assert(size(l + 0.05, t) > size(l, t), `${t} at ${l}`);
+});
+test("one word per player: the next one takes its place, another player's word stays", () => {
+  const sh = words((s) => { s.say(0, "벧"); s.say(1, "뿡"); s.say(0, "팍"); }, [blob(200), blob(600)]);
+  assert.deepStrictEqual(sh.list.map((w) => [w.i, w.text]), [[1, "뿡"], [0, "팍"]]);
+});
+test("a short word leaves by itself, a held one when the sound ends, and it comes back after a short one in between", () => {
+  const at = [blob(400)], run = (s, sec) => { for (let f = 0; f < sec * 60; f++) s.step(1 / 60, at, area); return s.list.map((w) => w.text).join(); };
+  const sh = Shout.createShouts(wide); sh.say(0, "우", { held: true }); assert.strictEqual(run(sh, 5), "우");
+  sh.say(0, "벧"); assert.strictEqual(run(sh, 0.5), "벧"); assert.strictEqual(run(sh, 0.5), "우"); sh.end(0); assert.strictEqual(run(sh, 0.3), "");
+  sh.say(0, "우", { held: true }); sh.say(0, "벧"); sh.end(0); assert.strictEqual(run(sh, 1), "");
+});
+test("four players shouting as loud as they can side by side: under the limit, on the screen, not over each other, a sign or the ground", () => {
+  const walls = [{ x: -600, y: S.GY, w: 2000, h: 300 }, { x: 420, y: S.GY - 118, w: 180, h: 48 }], at = [blob(400), blob(345), blob(455), blob(290)];
+  const L = words((s) => ["벧", "코딱지", "꽥", "메롱"].forEach((t, i) => s.say(i, t, { loud: 1 })), at, 0.4, walls).list;
+  const hit = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 3 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 3;
+  assert.strictEqual(L.length, 4); assert(L.reduce((s, w) => s + w.w * w.h, 0) <= 960 * 474 * CONFIG.shout_room.value / 100 + 1);
+  L.forEach((w, k) => { assert(w.x >= area.x0 && w.x + w.w <= area.x1 && w.y >= area.y0 && w.y + w.h <= area.y1, w.text); for (const o of [...L.slice(0, k), ...walls]) assert(!hit(w, o), w.text + " over " + (o.text || "a wall")); });
+});
+test("a jump right up to the buttons at the top: the blob never stands in front of its own word", () => {
+  for (const top of [35, 60, 85, 130]) for (const [text, loud] of [["벧", 1], ["꾸엑", 1], ["우레레렉", 1], ["벧", 0.6]]) for (const back of [false, true]) {
+    const st = S.createStage(S.LEVELS[0], 1), sh = Shout.createShouts(wide), p = st.players[0]; Object.assign(p, { x: 500, vx: back ? -300 : 300, face: back ? -1 : 1 });
+    sh.say(0, text, { loud }); st.command(0, "jump", loud); let worst = 0;
+    for (let f = 0; f < 45; f++) { st.step(1 / 60); sh.step(1 / 60, st.players, { ...area, y0: top }, [{ x: -600, y: S.GY, w: 1500, h: 300 }]);
+      for (const w of sh.list) worst = Math.max(worst, Math.max(0, Math.min(w.x + w.w, p.x + S.R) - Math.max(w.x, p.x - S.R)) * Math.max(0, Math.min(w.y + w.h, p.y + S.R) - Math.max(w.y, p.y - S.R)) / (w.w * w.h)); }
+    assert(worst < 0.03, `${text} at ${loud}, top ${top}: ${Math.round(worst * 100)}% of the word is behind the blob`);
+  }
 });
