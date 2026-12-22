@@ -61,3 +61,7 @@
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 
 `lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리).
+
+## 가져온 틀
+
+[Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) 1.3.0 (MIT, Copyright (c) 2026 Donchitos)에서 필요한 부분만 가져와 고침. 무엇을 어디서 가져왔는지는 각 파일의 "출처" 줄에 적혀 있고, 라이선스 전문은 `licenses/claude-code-game-studios-MIT.txt`.
