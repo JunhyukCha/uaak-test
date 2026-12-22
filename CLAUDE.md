@@ -67,6 +67,8 @@
 
 소리 하나가 지나가는 길: 마이크 → Silero VAD로 시작 찾기 → 0.13 / 0.2 / 0.28초에 판정 → `follow.json`이 "따라하기 때 그 소리와 같은가"를 확률로 답함 → 동작. 따라하기 때만 ZIPA가 "적은 글자로 들리는가"를 따로 검사.
 
+**그림:** 색, 선, 캐릭터 모습의 기준은 `design/art.md`. 그림이나 화면을 바꾸기 전에 `.claude/skills/game-art/SKILL.md` 읽기. 아트 AI는 둘: 그림체와 색을 보는 아트 감독 `art-director`, 효과(먼지, 반짝임)와 속도를 보는 테크니컬 아티스트 `technical-artist`(`.claude/agents/`). 둘 다 `design/art.md`를 먼저 읽게 하고, 답은 쉬운 한국어로 옮기기.
+
 빌드 과정 없음. `python3 -m http.server`로 열면 됨. 기록은 브라우저 콘솔의 `__uaak.log`. 규칙 시험은 `node tools/test/rules_test.js`(1초), 목소리로 한 게임 끝까지는 `tools/browser/match_test.js`.
 
 **조절판:** 게임 중 "조절판" 버튼이나 `` ` `` 키. 사용자가 "우아악벧 조절판"으로 시작하는 글을 붙여 넣으면 그 숫자를 `config.js`의 `value`에 적고 규칙 시험을 돌림. 시험은 `node tools/browser/tune_test.js`. 멀티를 붙이면 모두 같은 숫자로 해야 하니 그때는 꺼야 함.
