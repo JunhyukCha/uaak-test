@@ -33,7 +33,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     window.__say = (w, k, gain = 1) => { const list = V[w], x = Float32Array.from(new Float32Array(Uint8Array.from(atob(list[k % list.length]), (c) => c.charCodeAt(0)).buffer));
       const buf = ac.createBuffer(1, x.length, 48000); buf.copyToChannel(x, 0); const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = gain;
       s.buffer = buf; s.connect(g); g.connect(out); s.start(); __uaak.log.push({ ev: "say", w, at: __uaak.engine ? __uaak.engine.time : 0, x: __uaak.P.x }); now = { s, g }; const me = now; s.onended = () => { if (now === me) now = null; }; return buf.duration; };
-    window.__hush = () => { if (!now) return; const t = ac.currentTime; now.g.gain.setTargetAtTime(0, t, 0.012); now.s.stop(t + 0.06); };
+    window.__hush = () => { if (!now || now.hushed) return; now.hushed = true; const t = ac.currentTime; now.g.gain.setTargetAtTime(0, t, 0.012); now.s.stop(t + 0.06); };
   });
   await pg.goto(`http://localhost:${srv.address().port}/`); await pg.waitForSelector("#w0");
   for (const id of IDS) for (const w of WORDS[id]) await pg.evaluate(([w, r]) => { window.__takes[w] = r; }, [w, recordings(w, id === "right" || id === "left")]);
@@ -41,6 +41,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   for (let i = 0; i < 4; i++) await pg.fill("#w" + i, now[IDS[i]] + (held(IDS[i]) ? "~" : ""));
   const shot = (n) => (SHOTS ? pg.screenshot({ path: path.join(SHOTS, `voice_${n}.png`) }) : null), text = (s) => pg.$eval(s, (e) => e.innerText.replace(/\s*\n\s*/g, " | ")).catch(() => "");
   const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(0).padStart(4) + "s";
+  if (process.env.PLAN) await pg.evaluate((o) => { Match.plan = () => o; }, process.env.PLAN.split(",").map(Number));   // e.g. PLAN=1,0,3,2: which action changes in which round
   await pg.click("#b2");
   let k = 0, taught = 0;
   for (let round = 0; round < ROUNDS; round++) {
@@ -75,7 +76,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       if (s.x > 1000 && !pic) { pic = true; await shot("play" + (round + 1)); }
       const say = async (a, gain) => { did[a]++; last = a; await pg.evaluate(([w, k, g]) => __say(w, k, g), [now[a], k++, gain]); }, e = edges.findIndex((v) => v[0] > s.x - 20), d = e < 0 ? 9999 : edges[e][0] - s.x;
       if (s.dead > 0) { /* wait */ }
-      else if (s.saying) { if (last === "right" && d < s.vx * 0.34 && s.vx > edges[e][1]) await pg.evaluate(() => __hush()); }
+      else if (s.saying) { if (last === "right" && d < s.vx * 0.34) await pg.evaluate(() => __hush()); }
       else if (e === 2 && !s.g && last === "jump") await say("right", 2.2);      // onto the step
       else if (e === 2 && s.g && d < 100) await say("jump", 4);
       else if (!s.g || (s.voice && d > s.vx * 0.34)) { /* let the last sound end (a jump comes straight after the walking sound) */ }
