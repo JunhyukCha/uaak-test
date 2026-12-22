@@ -3,6 +3,7 @@ paths:
   - "/game.js"
   - "/index.html"
   - "/tune.js"
+  - "/shout.js"
 ---
 
 # 화면 코드 규칙

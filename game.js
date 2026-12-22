@@ -632,10 +632,11 @@
   const { H, GY, R, STAR_R } = Stage, LEVELS = Stage.LEVELS;
   const ME = 0;                            // which blob this microphone steers (one player for now; the stage takes any number)
   const COLORS = ["#ff5d4f", "#4f9dff", "#ffb52e", "#a56bff"];
-  let mode = "title", stage = null, parts = [], bubbles = [], camX = 0, ending = false, flash = {}, view = { s: 1, w: 960, oy: 0 };
+  const shouts = Shout.createShouts((text) => { cx.font = `100px ${Shout.LOOK.font}`; return cx.measureText(text).width / 100; });
+  let mode = "title", stage = null, parts = [], camX = 0, ending = false, flash = {}, view = { s: 1, w: 960, oy: 0 };
   function newStage() {
-    stage = Stage.createStage(LEVELS[(match ? match.round : 0) % LEVELS.length], match ? match.players : 1, onFx);
-    parts = []; bubbles = []; camX = 0; ending = false;
+    stage = Stage.createStage(LEVELS[(match ? match.round : 0) % LEVELS.length], (match ? match.players : 1) + Friends.count, onFx);
+    parts = []; shouts.clear(); camX = 0; ending = false;
   }
   function startStage() {
     hide(); newStage(); mode = "play"; $("hud").hidden = false; renderChips();
@@ -647,7 +648,6 @@
     $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => playVoice((voices[c.dataset.k] || [])[0])));
   }
   function hitChip(k) { const el = $("c-" + k); if (!el) return; el.classList.add("hit"); clearTimeout(flash[k]); flash[k] = setTimeout(() => el.classList.remove("hit"), 260); }
-  function say(p, text, sub) { const own = bubbles.filter((b) => b.p === p); if (own.length > 1) bubbles.splice(bubbles.indexOf(own[0]), 1); bubbles.push({ p, text, sub, t: 0 }); }
 
   function onFx(name, p, d) {              // what happened in the stage -> sounds and flying bits
     if (name === "jump") { sfx.jump(d); puff(p.x, p.y + R, 5); }
@@ -656,24 +656,26 @@
     else if (name === "crack") { planks(d, p.face); sfx.crack(); }
     else if (name === "land") puff(p.x, p.y + R, 4);
     else if (name === "star") { puff(d.x, d.y, 6, "#ffd23f"); sfx.star(); }
-    else if (name === "fall") { sfx.fall(); say(p, "풉", "떨어졌다"); }
+    else if (name === "fall") { sfx.fall(); shouts.say(p.i, "풉", { hollow: true, sub: "떨어졌다", at: { x: p.x, y: p.y } }); }
     else if (name === "goal") sfx.win();
   }
+  // player i shouts a word: everybody sees it next to that blob, and the blob does what the word means
+  function shout(i, id, loud, word) {
+    shouts.say(i, bare(word), { loud, held: ACTIONS.some((a) => a.id === id && a.long) });
+    stage.command(i, id, loud);
+  }
+  const hold = (i, loud) => { stage.hold(i, loud); shouts.hold(i, loud); }, hush = (i) => { stage.release(i); shouts.end(i); };
   function act(e) {                        // a sound this microphone heard -> a command for this player's blob
-    const p = stage.players[ME];
-    if (e.label === "?") { say(p, "?", e.guess ? `'${e.guess}'?` : ""); stage.command(ME, "?"); return; }
+    if (e.label === "?") { shouts.say(ME, "?", { loud: e.loud, hollow: true, sub: e.guess ? `'${e.guess}'?` : "" }); stage.command(ME, "?"); return; }
     const id = actionOf(e.label); if (!id) return;
-    hitChip(id);
-    const ms = e.at != null ? `${Math.round((e.at - e.t) * 1000)}ms` : "", w = (SOUNDS.find((s) => s.id === id) || {}).key;
-    say(p, (w ? bare(w) : e.label) + "!", ms);
-    stage.command(ME, id, e.loud);
+    hitChip(id); shout(ME, id, e.loud, SOUNDS.find((s) => s.id === id).key);
   }
   on((e) => {
     if (mode !== "play" || keyboardOnly) return;
     if (e.type === "onset") stage.onset(ME);
     else if (e.type === "sound") act(e);
-    else if (e.type === "hold") stage.hold(ME, e.loud);
-    else if (e.type === "end") stage.release(ME);
+    else if (e.type === "hold") hold(ME, e.loud);
+    else if (e.type === "end") hush(ME);
   });
 
   // keyboard stands in for the microphone
@@ -686,7 +688,7 @@
     else if (k === "x" || k === "X") act({ label: "butt", loud });
   });
   addEventListener("keyup", (ev) => {
-    if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) stage.release(ME); }
+    if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) hush(ME); }
   });
 
   function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0", plank: false }); }
@@ -694,11 +696,10 @@
   function stepFx(dt) {
     for (const p of parts) { p.life -= dt; p.vy += (p.plank ? Config.tune.gravity : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
     parts = parts.filter((p) => p.life > 0);
-    for (const b of bubbles) b.t += dt; bubbles = bubbles.filter((b) => b.t < 0.9);
   }
   function step(dt) {
-    stage.step(dt); stepFx(dt);
-    if (stage.done && !ending) {           // everybody is there: let the last hop be seen, then the points
+    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); stepFx(dt);
+    if (stage.players.slice(0, match.players).every((p) => p.goalT) && !ending) {           // everybody is there: let the last hop be seen, then the points
       ending = true; const mine = stage;
       setTimeout(() => { if (stage === mine && mode === "play") roundEnd(); }, 700);
     }
@@ -708,7 +709,7 @@
   const FROM = { friend: "친구가 지은 말", list: "목록에서 나온 말" };
   function roundEnd() {
     mode = "clear";
-    const r = match.finish(stage.results()), me = r.results[ME], pt = me.points, n = match.rounds.length;
+    const r = match.finish(stage.results().slice(0, match.players)), me = r.results[ME], pt = me.points, n = match.rounds.length;
     show(`<p class="small">${n}번째 판 끝 · 모두 ${match.count}판</p>${bigWord(pt.total + "점")}
       <dl class="sheet"><dt>별 ${me.stars} / ${stage.stars.length}개</dt><dd>${signed(pt.star)}</dd><dt>골까지 ${me.sec.toFixed(1)}초</dt><dd>${signed(pt.fast)}</dd><dt>추락 ${me.falls}번</dt><dd>${pt.fall ? signed(pt.fall) : "0"}</dd></dl>
       <p>이번에 바뀐 말: ${ACTIONS[r.slot].act} <b>'${r.word}'</b> · ${FROM[r.from]}</p>
@@ -757,6 +758,18 @@
     view = { s, w: cv.width / s, oy: cv.height / s - H, dpr };
   }
   addEventListener("resize", resize); resize();
+  // the board of a sign: what it says with this player's words, and where it stands
+  function signBoard([x, raw]) {
+    const text = raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
+    cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
+    return { text, x: x - w / 2, y: GY - 118, w, h: 48 };
+  }
+  function stepShouts(dt) {
+    if (mode !== "play") shouts.hush();
+    if (!shouts.list.length) return;
+    const top = $("hud").getBoundingClientRect().bottom * view.dpr / view.s - view.oy, L = stage.level, walls = [...L.ground.map(([a, b]) => ({ x: a, y: GY, w: b - a, h: 300 })), ...L.blocks.map(([a, b, h]) => ({ x: a, y: GY - h, w: b - a, h })), ...stage.crates.filter((c) => !c.broken), ...L.signs.map(signBoard)];
+    shouts.step(dt, stage.players, { x0: camX + 8, x1: camX + view.w - 8, y0: top + 6, y1: H - 6 }, walls);
+  }
   function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect ? cx.roundRect(x, y, w, h, r) : cx.rect(x, y, w, h); }
   function drawBg(t) {
     const top = -view.oy;
@@ -788,12 +801,11 @@
       cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(a, GY - h, b - a, h + 6, 10); cx.fill(); cx.stroke();
       cx.fillStyle = "#5cc46a"; rr(a - 4, GY - h - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
     }
-    for (const [x, raw] of LEVEL.signs) {
-      const text = raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
+    for (const sign of LEVEL.signs) {
+      const x = sign[0], b = signBoard(sign);
       cx.fillStyle = "#8a5a2b"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(x - 4, GY - 70, 8, 70); cx.strokeRect(x - 4, GY - 70, 8, 70);
-      cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
-      cx.fillStyle = "#fffaf0"; rr(x - w / 2, GY - 118, w, 48, 10); cx.fill(); cx.stroke();
-      cx.fillStyle = INK; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText(text, x, GY - 93);
+      cx.fillStyle = "#fffaf0"; rr(b.x, b.y, b.w, b.h, 10); cx.fill(); cx.stroke();
+      cx.fillStyle = INK; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText(b.text, x, GY - 93);
     }
     for (const c of stage.crates) {
       if (c.broken) continue;
@@ -845,16 +857,6 @@
       else { cx.fillStyle = p.color; cx.strokeStyle = INK; cx.lineWidth = 2; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); cx.stroke(); }
     }
     cx.globalAlpha = 1;
-    bubbles.forEach((b) => {
-      const P = b.p, i = bubbles.filter((o) => o.p === P).indexOf(b), k = Math.min(1, b.t * 8), y = P.y - R - 48 - i * 4 - b.t * 30;
-      cx.globalAlpha = b.t > 0.6 ? (0.9 - b.t) / 0.3 : 1;
-      cx.font = `${Math.round(34 * (0.7 + 0.3 * k))}px Jua, sans-serif`; cx.textAlign = "center"; cx.textBaseline = "middle";
-      const w = Math.max(64, cx.measureText(b.text).width + 30);
-      cx.fillStyle = "#fffaf0"; cx.strokeStyle = INK; cx.lineWidth = 3; rr(P.x - w / 2, y - 26, w, 48, 16); cx.fill(); cx.stroke();
-      cx.fillStyle = b.text === "?" || b.text === "풉" ? "#ff5d4f" : INK; cx.fillText(b.text, P.x, y - 1);
-      if (b.sub) { cx.font = "15px Jua, sans-serif"; cx.fillStyle = INK; cx.fillText(b.sub, P.x, y + 34); }
-      cx.globalAlpha = 1;
-    });
   }
   let last = performance.now();
   function loop(now) {
@@ -862,7 +864,9 @@
     if (mode === "play") step(dt);
     const lead = stage.players[ME], target = lead.x - view.w * 0.36; camX += (target - camX) * Math.min(1, dt * 5);
     cx.setTransform(view.s, 0, 0, view.s, -camX * view.s, view.oy * view.s);
-    drawBg(now / 1000); drawWorld(now / 1000); for (const p of stage.players) drawBlob(p, now / 1000); drawFx();
+    stepShouts(dt);
+    drawBg(now / 1000); Shout.draw(cx, shouts.list, (i) => COLORS[i % COLORS.length], now / 1000, calm);     // behind everything the game is played with: a word never hides a blob, a star or an edge
+    drawWorld(now / 1000); for (const p of stage.players) drawBlob(p, now / 1000); drawFx();
     if (mode === "play") {
       $("lvl").style.width = pct(lastDb) + "%"; $("thr").style.left = pct(onLevel()) + "%";
       $("stat").textContent = `${match.round + 1}/${match.count}판 · 별 ${lead.stars} · 추락 ${lead.falls} · ${stage.t.toFixed(1)}초${keyboardOnly ? " · 키보드" : ""}`;
@@ -876,5 +880,5 @@
   title();
   ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
   preloadAll();
-  window.__uaak = { get log() { return diag.log; }, voices, playVoice, bank, get engine() { return engine; }, get P() { return stage.players[ME]; }, get stage() { return stage; }, get match() { return match; }, get mode() { return mode; }, on, SOUNDS };
+  window.__uaak = { get log() { return diag.log; }, voices, playVoice, bank, get engine() { return engine; }, get P() { return stage.players[ME]; }, get stage() { return stage; }, shouts, shout, hold, hush, get match() { return match; }, get mode() { return mode; }, on, SOUNDS };
 })();

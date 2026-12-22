@@ -67,13 +67,14 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     if (!round) { await pg.evaluate((w) => __say(w, 1), now.jump); await pg.waitForTimeout(900); await shot("ready"); console.log(at(), "   ready card heard:", await text("#tres")); }
     await pg.click("#b1");
     // the stage, by voice only: walk, let go before an edge (x, the speed it takes), jump; 박치기 at the crates
-    const edges = [[900, 110], [1780, 190], [2354, 60]], from = Date.now(), did = { jump: 0, right: 0, left: 0, butt: 0 }; let pic = false, traced = 0, last = "";
+    const edges = [[900, 110], [1780, 190], [2354, 60]], from = Date.now(), did = { jump: 0, right: 0, left: 0, butt: 0 }; let pic = false, traced = 0, last = ""; const shown = new Set();
     for (;;) {
-      const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: __uaak.stage.crates.filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice }));
+      const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: __uaak.stage.crates.filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice, words: __uaak.shouts.list.map((w) => w.text) }));
       if (s.mode !== "play") break;
+      s.words.forEach((w) => shown.add(w));
       if (process.env.TRACE && Date.now() - traced > 400) { traced = Date.now(); console.log(at(), JSON.stringify(s)); }
       if (Date.now() - from > 300000) throw new Error("stuck in the stage at x = " + s.x);
-      if (s.x > 1000 && !pic) { pic = true; await shot("play" + (round + 1)); }
+      if (s.x > 1000 && s.words.length && !pic) { pic = true; await shot("play" + (round + 1)); }
       const say = async (a, gain) => { did[a]++; last = a; await pg.evaluate(([w, k, g]) => __say(w, k, g), [now[a], k++, gain]); }, e = edges.findIndex((v) => v[0] > s.x - 20), d = e < 0 ? 9999 : edges[e][0] - s.x;
       if (s.dead > 0) { /* wait */ }
       else if (s.saying) { if (last === "right" && d < s.vx * 0.34) await pg.evaluate(() => __hush()); }
@@ -86,8 +87,9 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       else await say("right", 2.2);
       await pg.waitForTimeout(25);
     }
+    for (const a of IDS) if (did[a] > 1 && !shown.has(now[a])) errs.push(`"${now[a]}" was said ${did[a]} times and never showed on the stage: ${[...shown].join(" ")}`);      // 외친 말
     await pg.waitForSelector(".sheet"); await pg.waitForTimeout(200); if (!round) await shot("score");
-    console.log(at(), "   said", JSON.stringify(did), "|", await text("#card"));
+    console.log(at(), "   said", JSON.stringify(did), "| shown", [...shown].join(" "), "|", await text("#card"));
     const over = /최종/.test(await pg.innerText("#b1")); await pg.click("#b1");
     if (over) { await shot("final"); console.log(at(), "   " + (await text("#card"))); break; }
   }
