@@ -1,5 +1,6 @@
 // A whole game by voice, with real people's recordings: friend's word -> say it 3 times -> stage -> points, every round, no page error.
 //   node tools/browser/match_test.js <folder of Speech Commands words> [speaker id] [folder for screenshots]
+// SITE=https://junhyukcha.github.io/uaak-test/ plays on the live site instead of the files here.
 // The folder is the unpacked speech_commands_test_set_v0.02 (stop/, no/, ... with <speaker>_nohash_<n>.wav). Needs playwright and ffmpeg.
 const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const [REC, WHO = "4c6167ca", SHOTS] = process.argv.slice(2), ROOT = path.join(__dirname, "../..");
@@ -35,7 +36,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       s.buffer = buf; s.connect(g); g.connect(out); s.start(); __uaak.log.push({ ev: "say", w, at: __uaak.engine ? __uaak.engine.time : 0, x: __uaak.P.x }); now = { s, g }; const me = now; s.onended = () => { if (now === me) now = null; }; return buf.duration; };
     window.__hush = () => { if (!now || now.hushed) return; now.hushed = true; const t = ac.currentTime; now.g.gain.setTargetAtTime(0, t, 0.012); now.s.stop(t + 0.06); };
   });
-  await pg.goto(`http://localhost:${srv.address().port}/`); await pg.waitForSelector("#w0");
+  await pg.goto(process.env.SITE || `http://localhost:${srv.address().port}/`); await pg.waitForSelector("#w0");
   for (const id of IDS) for (const w of WORDS[id]) await pg.evaluate(([w, r]) => { window.__takes[w] = r; }, [w, recordings(w, id === "right" || id === "left")]);
   const now = Object.fromEntries(IDS.map((id) => [id, WORDS[id][0]])), held = (id) => id === "right" || id === "left";
   for (let i = 0; i < 4; i++) await pg.fill("#w" + i, now[IDS[i]] + (held(IDS[i]) ? "~" : ""));
