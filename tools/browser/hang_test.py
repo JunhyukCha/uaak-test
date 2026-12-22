@@ -14,7 +14,7 @@ with sync_playwright() as p:
         if not quick:
             for i in range(4): pg.fill(f"#w{i}", W[i])
             while "완료" not in pg.inner_text("#prep"): time.sleep(0.2)
-        pg.click("#b7" if pg.locator("#b7").is_visible() else "#b2")
+        pg.click("#b7" if pg.locator("#b7").is_visible() else "#b9")
         t0 = time.time(); since = None; worst = 0; lastTxt = ""
         while time.time() - t0 < RUN:
             m = pg.evaluate("() => (document.getElementById('msg')||{}).textContent || ''")

@@ -1,0 +1,108 @@
+// the stage: ground, crates, stars, and any number of blobs. It only takes commands ("player 0 jumps, loudness 0.8") and moves time on.
+// No screen, no sound and no microphone in here: what happened is told through fx(name, player, data). Also runs in node (tools/test/).
+(function (root) {
+  "use strict";
+  const H = 540, GY = 440, R = 26, G = 2300;     // view height, ground level, blob radius, gravity
+  const LEVELS = [{
+    ground: [[-600, 900], [1020, 1780], [1980, 3500]],
+    blocks: [[2380, 2600, 120]],                  // x0, x1, height: a step to jump onto
+    crates: [1500, 1500, 1500],                   // one column of three
+    signs: [[150, "{right}~ = 오른쪽"], [700, "{right}~~ 하다가 {jump}!"], [1360, "{butt}! {butt}! {butt}!"], [1700, "{right}~ 길게, {jump} 크게!!"], [2230, "높다! 크~게 {jump}!!"]],
+    // x, height above the ground (30: just walk, 150: jump, 215: only a loud jump); going back for one needs the left word
+    stars: [[330, 30], [480, 150], [960, 130], [1180, 30], [1260, 215], [1640, 30], [1880, 150], [2060, 215], [2490, 150], [2850, 215]],
+    goal: 3150,
+    checkpoints: [60, 1060, 2020],
+  }];
+  const STAR_R = 20;
+  const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  function createStage(level, count = 1, fx = () => {}) {
+    const players = Array.from({ length: count }, (_, i) => ({ i, x: level.checkpoints[0] - i * 60, y: GY - R, vx: 0, vy: 0, face: 1, ground: true, coyote: 0, walk: 0, loud: 0, dash: 0, squash: 0,
+      mouth: "smile", mouthT: 0, wob: 0, dead: 0, buffered: 0, check: 0, falls: 0, stars: 0, heard: 0, unknown: 0, goalT: 0 }));
+    const crates = level.crates.map((x, i) => ({ x, y: GY - 64 * (i + 1), vy: 0, w: 64, h: 64, broken: false }));
+    const stars = level.stars.map(([x, h]) => ({ x, y: GY - h, by: -1 }));     // by: who took it
+    let t = 0;
+
+    function solids() {
+      const out = [];
+      for (const [a, b] of level.ground) out.push({ x: a, y: GY, w: b - a, h: 400 });
+      for (const [a, b, h] of level.blocks) out.push({ x: a, y: GY - h, w: b - a, h });
+      for (const c of crates) if (!c.broken) out.push(c);
+      return out;
+    }
+    function jump(p, loud) {
+      p.vy = -(650 + 420 * loud); p.vx *= 1.1; p.ground = false; p.coyote = 0; p.squash = -0.6; fx("jump", p, loud);
+    }
+    // what each sound does
+    function command(i, id, loud) {
+      const p = players[i]; p.heard++;
+      if (id === "?") { p.unknown++; p.wob = 1; p.mouth = "wave"; p.mouthT = 0.5; fx("huh", p); return; }
+      if (id === "jump") {
+        p.mouth = "o"; p.mouthT = 0.35;
+        if (p.ground || p.coyote > 0) jump(p, loud); else p.buffered = { loud, t: 0.15 };
+      } else if (id === "right" || id === "left") {
+        p.walk = id === "right" ? 1 : -1; p.face = p.walk; p.loud = loud; p.mouth = id === "right" ? "pucker" : "grin"; p.mouthT = 9;
+      } else if (id === "butt") {
+        p.dash = 0.22; p.mouth = "teeth"; p.mouthT = 0.4; fx("butt", p);
+        if (p.ground) p.vy = -260;
+      }
+    }
+    const onset = (i) => { const p = players[i]; p.squash = 0.7; if (p.mouthT < 0.1) { p.mouth = "o"; p.mouthT = 0.15; } };   // a voice started, not known yet what it is
+    const hold = (i, loud) => { const p = players[i]; if (p.walk) p.loud = p.loud * 0.8 + loud * 0.2; };
+    const release = (i) => { const p = players[i]; if (p.walk) { p.walk = 0; p.mouthT = 0.2; } };
+
+    function movePlayer(p, dt) {
+      if (p.dead > 0) {
+        p.dead -= dt;
+        if (p.dead <= 0) Object.assign(p, { x: level.checkpoints[p.check], y: GY - R - 40, vx: 0, vy: 0, walk: 0, dash: 0 });
+        return;
+      }
+      // walking follows the held sound; once it stops the blob keeps sliding a little, so "우~~~ 벧!" carries over a gap
+      if (p.walk) { const target = p.walk * (180 + 240 * p.loud); p.vx += (target - p.vx) * Math.min(1, dt * 7); }
+      else if (p.ground && p.dash <= 0) p.vx *= Math.pow(0.4, dt);
+      else p.vx *= Math.pow(0.7, dt);
+      if (p.dash > 0) { p.dash -= dt; p.vx = p.face * 640; }
+      p.vy += G * dt;
+      const box = () => ({ x: p.x - R, y: p.y - R, w: 2 * R, h: 2 * R });
+      const S = solids();
+      p.x += p.vx * dt;
+      for (const s of S) { const b = box(); if (!overlap(b, s)) continue;
+        if (s.vy !== undefined && p.dash > 0) { s.broken = true; fx("crack", p, s); p.dash = 0; p.vx = -p.face * 160; p.vy = -300; p.squash = -0.5; continue; }   // one crate per 팍, and a bounce back
+        const lift = b.y + b.h - s.y;                     // nearly over the edge: step up onto it instead of stopping
+        if (s.vy === undefined && lift > 0 && lift < 22) { p.y = s.y - R; p.vy = Math.min(p.vy, 0); continue; }
+        if (b.x + b.w - s.x < s.x + s.w - b.x) p.x = s.x - R; else p.x = s.x + s.w + R; p.vx = 0; }   // out the nearer side
+      const wasGround = p.ground; p.ground = false;
+      p.y += p.vy * dt;
+      for (const s of S) { if (s.broken) continue; const b = box(); if (!overlap(b, s)) continue;
+        if (p.vy > 0) { p.y = s.y - R; if (!wasGround && p.vy > 500) { p.squash = 0.8; fx("land", p); } p.vy = 0; p.ground = true; }
+        else if (p.vy < 0) { p.y = s.y + s.h + R; p.vy = 0; } }
+      p.coyote = p.ground ? 0.12 : Math.max(0, p.coyote - dt);
+      if (p.buffered) { p.buffered.t -= dt; if (p.ground) { jump(p, p.buffered.loud); p.buffered = 0; } else if (p.buffered.t <= 0) p.buffered = 0; }
+    }
+    function moveCrates(dt) {     // crates fall onto whatever is below them
+      const S = solids();
+      for (const c of crates) { if (c.broken) continue; c.vy += G * dt; c.y += c.vy * dt;
+        for (const s of S) { if (s === c || s.broken) continue; if (overlap(c, s) && c.vy > 0) { c.y = s.y - c.h; c.vy = 0; } } }
+    }
+    function step(dt) {
+      t += dt;
+      for (const p of players) movePlayer(p, dt);
+      moveCrates(dt);
+      for (const p of players) {
+        p.squash += (0 - p.squash) * Math.min(1, dt * 10); p.wob = Math.max(0, p.wob - dt * 1.6);
+        if (p.mouthT > 0) { p.mouthT -= dt; if (p.mouthT <= 0) p.mouth = "smile"; }
+        if (p.dead > 0) continue;
+        for (const s of stars) if (s.by < 0 && Math.hypot(s.x - p.x, s.y - p.y) < R + STAR_R) { s.by = p.i; p.stars++; fx("star", p, s); }
+        for (let i = level.checkpoints.length - 1; i >= 0; i--) if (p.x > level.checkpoints[i] - 20) { p.check = Math.max(p.check, i); break; }
+        if (p.y > H + 160) { p.dead = 0.8; p.falls++; fx("fall", p); }
+        if (p.x > level.goal && !p.goalT) { p.goalT = t; fx("goal", p); }
+      }
+    }
+    return { level, players, crates, stars, command, onset, hold, release, step,
+      get t() { return t; },
+      get done() { return players.every((p) => p.goalT > 0); },
+      results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown })) };
+  }
+  const api = { LEVELS, H, GY, R, G, STAR_R, createStage };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Stage = api;
+})(typeof window !== "undefined" ? window : globalThis);

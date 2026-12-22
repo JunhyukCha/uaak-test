@@ -13,7 +13,7 @@ with sync_playwright() as p:
     # break the phone model's next runs on purpose (the first 3 runs of the 2nd word fail)
     pg.evaluate("""() => { const run = ort.InferenceSession.prototype.run; window.__breakAt = null; window.__phonRuns = 0;
       ort.InferenceSession.prototype.run = function (feeds, ...a) { if (feeds && feeds.x_lens) { window.__phonRuns++; if (window.__breakAt && window.__breakAt-- > 0) return Promise.reject(new Error('test failure')); } return run.call(this, feeds, ...a); }; }""")
-    pg.click("#b2"); t0 = time.time(); msgs = []; worst = 0; since = None; broke = False
+    pg.click("#b9"); t0 = time.time(); msgs = []; worst = 0; since = None; broke = False
     while time.time() - t0 < 150:
         m = pg.evaluate("() => (document.getElementById('msg')||{}).textContent || ''")
         head = pg.evaluate("() => document.getElementById('card').innerText.split('\\n')[0]")
