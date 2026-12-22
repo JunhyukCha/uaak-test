@@ -56,6 +56,10 @@ Claude Code에서 직접 쓸 때는 `/next-step`처럼 쳐도 됨.
 
 원본 그대로인 곳: `.claude/docs/`, `.claude/scripts/`, `.claude/hooks/`, `.claude/engines/`, `.claude/genres/`, `design/CLAUDE.md`, `design/registry/`, `docs/CLAUDE.md`, `docs/COLLABORATIVE-DESIGN-PRINCIPLE.md`, `docs/architecture/`, `docs/registry/`. `.claude/skills/`, `.claude/agents/`, `.claude/rules/`에는 우리가 만든 것도 섞여 있는데, 우리 것은 한국어로 적혀 있음.
 
+## 설정이 저절로 안 읽히는 곳
+
+원본의 명령 51개는 시작할 때 `project.yaml`을 저절로 읽음. 그런데 Claude 프로젝트의 스레드에서는 이 부분이 막혀 있고(2026-12-22에 `next-step`을 돌려 보고 앎), 그러면 원본은 가장 가벼운 `minimal`로 움직임. 그래서 `CLAUDE.md`에 "`project.yaml`을 직접 읽기"를 적어 둠. 컴퓨터에서 Claude Code로 이 폴더를 열고 믿는 폴더로 허락하면 저절로 읽힐 것(아직 안 해 봄).
+
 ## 우리 것과 겹치는 곳
 
 - **그림 기준:** 우리 것은 `design/art.md`, 이 흐름이 찾는 건 `design/art/art-bible.md`. 아트 문서를 만들 차례가 되면 `design/art.md`의 내용을 바탕으로 쓰고, 둘 중 어느 쪽을 기준으로 둘지 그때 묻기.
