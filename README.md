@@ -65,3 +65,5 @@
 ## 가져온 틀
 
 [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) 1.3.0 (MIT, Copyright (c) 2026 Donchitos)에서 필요한 부분만 가져와 고침. 무엇을 어디서 가져왔는지는 각 파일의 "출처" 줄에 적혀 있고, 라이선스 전문은 `licenses/claude-code-game-studios-MIT.txt`.
+
+감독·프로듀서·심사·기획 흐름의 파일은 고치지 않은 원본이라 "출처" 줄이 없음. 목록과 쓰는 법은 `docs/studio.md`.

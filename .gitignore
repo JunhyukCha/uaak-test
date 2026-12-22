@@ -1,0 +1,7 @@
+# working notes of the director flow (docs/studio.md): they belong to one session, not to the game
+production/session-state/
+production/session-logs/
+.claude/agent-memory/
+.claude/worktrees/
+project.local.yaml
+.scratch/
