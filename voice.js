@@ -13,6 +13,7 @@
     stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
     tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0, tOk: -1.3, tSure: -0.5, tHint: -2.0, tGap: 0.3, tSureGap: 1.0,
     lean: 1.5, leanUp: 1.5, leanDown: 0.8, leanOff: 0.4, leanAny: 0.15, leanFloor: 0.12,      // how much the word that fits the moment is favoured (createFollowBank, leans); lean 0 turns it off
+    learn: 1, learnMax: 5, learnP: 0.3, learnOdd: 0.8, learnGap: 0.3,      // which sounds of the game are kept as further takes (createFollowBank, worth); learn 0 turns it off
   };
 
   // ---------- fixed tables ----------
@@ -242,16 +243,24 @@
     const cos = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
     const selfQ = (t, nf) => { const pad = []; for (let i = 0; i < P.pre; i++) pad.push(t[0]); return pad.concat(t.slice(0, nf)); };
     // What the game says fits right now (api.fits: () => { sound: 0..1 }, set by the game) -> what to add to the log odds of each sound: up for a sound that fits when others do not, a little down for the rest.
-    // The takes stay what they were in the follow-along; this only moves the bar, and only while the game knows what is going on (nothing fits, or no fits at all: every sound is judged as before).
+    // This only moves the bar, and only while the game knows what is going on (nothing fits, or no fits at all: every sound is judged as before).
     function leans(ps) {
       const f = P.lean && api.fits ? api.fits() : null; let sum = 0, any = false; if (!f) return false;
-      for (const x of ps) { const v = f[x.l] || 0; sum += P.leanAny + v; if (v > 0) any = true; }
+      for (const x of ps) { const v = (x.fit = f[x.l] || 0); sum += P.leanAny + v; if (v > 0) any = true; }
       if (any) for (const x of ps) x.add = Math.max(-P.leanDown, Math.min(P.leanUp, P.lean * Math.log((P.leanAny + (f[x.l] || 0)) * ps.length / sum))) - P.leanOff;
       return any;
     }
     const api = {
-      bank, preset: true, follow: true, model, dump: null, textFn: null, fits: null, get wantAudio() { return P.fuse === 5 && !!api.textFn; },
-      add(label, tmpl, peak, learned, embs, dur, meta) { (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud: meta && meta.loud || null }); },
+      bank, preset: true, follow: true, model, dump: null, textFn: null, fits: null, playing: () => true, get wantAudio() { return P.fuse === 5 && !!api.textFn; },
+      add(label, tmpl, peak, learned, embs, dur, meta) { (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud: meta && meta.loud || null, learned: !!learned }); },
+      // Learning while playing: a sound that was taken for a word becomes one more take of it, next to the follow-along ones, which always stay. The last few are kept.
+      // An unclear sound (learnP) only when the word fits the moment, otherwise a clear one (learnOdd); always well ahead of the other words. About one in twelve is wrong all the same, and the judge was trained with that.
+      worth: (r) => !!P.learn && api.playing() && r.raw >= (r.fit >= 0.5 ? P.learnP : P.learnOdd) && r.p - (1 - r.d2) >= P.learnGap,
+      learn(label, r) {
+        const list = bank[label]; if (!list) return;      // the word was changed meanwhile
+        api.add(label, r.tmpl, r.peak, true, r.embs, null, r);
+        const more = list.filter((x) => x.learned); if (more.length > P.learnMax) list.splice(list.indexOf(more[0]), 1);
+      },
       clear(label) { if (label) delete bank[label]; else for (const k in bank) delete bank[k]; stats = {}; },
       labels: () => Object.keys(bank),
       isLong: (label) => longNames.includes(label),
@@ -259,8 +268,8 @@
       refPeak() { if (!peaks.length) return peakMean; const v = peaks.slice().sort((a, b) => a - b); return v[v.length >> 1]; },
       get lims() { return stats; }, set lims(v) {},
       cutNeed(prev) { return prev === "-" || prev === "?" ? P.fSure : P.fOkCut; },
-      tune() {                      // per stage: how far each sound's own takes are from each other, and from the other sounds
-        stats = {}; const all = []; for (const l in bank) bank[l].forEach((x, i) => all.push({ l, i, x }));
+      tune() {                      // from the follow-along takes only, per stage: how far each sound's own takes are from each other, and from the other sounds
+        stats = {}; const all = []; for (const l in bank) bank[l].forEach((x, i) => { if (!x.learned) all.push({ l, i, x }); });
         const pk = all.map((a) => a.x.peak).filter((v) => v != null && isFinite(v)); peakMean = pk.length ? pk.reduce((a, b) => a + b) / pk.length : -20;
         for (const D of P.stages) {
           const nf = nfOf(D), st = (stats[D] = {}), T = (x) => x.t.slice(0, Math.min(x.t.length, nf + 15));
@@ -284,13 +293,13 @@
           const q = { c: pad.concat(a.x.t.slice(0, nf)), e: a.x.e ? a.x.e[D] : null, m: { pre: P.pre, peak: a.x.peak, maxP: a.x.maxP, split: 0, loudN: a.x.loud ? a.x.loud[D] : nf, nf } };
           const rows = api.features(q, D, a.x); if (!rows) return;
           const ps = rows.map((r) => ({ l: r.l, p: gbm(api.model, r.x) })).sort((u, v) => v.p - u.p), own = (ps.find((x) => x.l === a.l) || { p: 0 }).p;
-          if (ps[0].l !== a.l && ps[0].p >= own + 0.3) confused.push({ label: a.l, as: ps[0].l, take: a.i });
+          if (ps[0].l !== a.l && ps[0].p >= own + 0.5) confused.push({ label: a.l, as: ps[0].l, take: a.i });
         });
         return { confused, spread: stats };
       },
-      features(q, D, skip) {        // one row per sound: is the new sound THIS one?  (skip: a take to leave out)
+      features(q, D, skip) {        // one row per sound: is the new sound THIS one?  (skip: a take to leave out)  The last two: learned takes of this sound, and of the others
         const st = stats[D], ls = Object.keys(bank); if (!st || !ls.length) return null;
-        const takes = (l) => bank[l].filter((x) => x !== skip);
+        const takes = (l) => bank[l].filter((x) => x !== skip), more = (l) => bank[l].filter((x) => x.learned).length;
         const nf = nfOf(D), m = q.m || { pre: P.pre, peak: -20, maxP: 0, split: 0, loudN: 0, nf }, cq0 = q.c.slice(m.pre);
         const per = {};
         for (const l of ls) {
@@ -308,7 +317,7 @@
           const dO = o.length ? Math.min(...o.map((x) => per[x].d)) : 1, fO = o.length ? Math.min(...o.map((x) => per[x].f)) : 50, eO = o.length ? Math.max(...o.map((x) => per[x].e)) : -1;
           return { l, x: [p.d, p.dm, dO, p.d / dO, p.d - dO, s.looMax, p.d / s.looMax, p.d / s.looMean, p.d / s.cross,
             p.f, fO, p.f / fO, p.f / s.fSpread, p.e, p.e2, eO, p.e - eO, s.sib, p.e - s.sib, rd(l), rf(l), re(l),
-            (m.peak == null ? -20 : m.peak) - peakMean, m.maxP, D, m.split, s.dur, m.loudN / nf] };
+            (m.peak == null ? -20 : m.peak) - peakMean, m.maxP, D, m.split, s.dur, m.loudN / nf, more(l), o.length ? o.reduce((a, x) => a + more(x), 0) / o.length : 0] };
         });
       },
       selfScores() {
@@ -343,6 +352,7 @@
           ps = ps.map((x) => ({ l: x.l, p: Math.max(x.p, seen[x.l] || 0) })); ps.forEach((x) => (seen[x.l] = x.p));
           memo.set(key, seen); if (memo.size > 30) memo.delete(memo.keys().next().value);
         }
+        for (const x of ps) x.raw = x.p;
         const heard = Math.max(...ps.map((x) => x.p));       // before leaning: whether it was like any of the words at all
         if (leans(ps)) for (const x of ps) if (x.p >= P.leanFloor || x.add < 0) x.p = x.p / (x.p + (1 - x.p) * Math.exp(-x.add)); else x.add = 0;
         ps.sort((a, b) => b.p - a.p);
@@ -350,7 +360,7 @@
         // after a held sound, that sound itself is no rival (if it wins, the held sound simply goes on)
         const prev = q.m && q.m.prev, rival = ps.filter((x, i) => i > 0 && x.l !== prev), p2c = rival.length ? rival[0].p : 0;
         return { l: ps[0].l, d1: 1 - p1, d2: 1 - p2, lim: 1 - P.fOk, inter: 0, p: p1, none: 0,
-          sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: heard >= P.fHint, lean: ps[0].add || 0,
+          sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: heard >= P.fHint, lean: ps[0].add || 0, raw: ps[0].raw, fit: ps[0].fit || 0,
           // a new sound straight after another (우~벧): it only has to stand out clearly from the other sounds
           cutOk: prev && api.isLong(prev) ? p1 >= P.fCutFloor && p1 >= P.fCutRatio * p2c : p1 >= P.fOk && p1 - p2 >= P.pGap && p1 >= api.cutNeed(prev) };
       },
@@ -404,7 +414,7 @@
     const frames = []; let k0Base = 0;            // mel power frames; frames[i] is frame number k0Base + i
     let nextFrame = 0, nextChunk = 0, ctx = new Float32Array(CTX), state = null, busy = false;
     const probs = [];                              // VAD prob per chunk (recent)
-    let seg = null, lastEnd = -1, recording = null, closed = false;
+    let seg = null, lastSeg = null, lastEnd = -1, recording = null, closed = false;
     let floorDb = -70, early = 0, lastEarly = -99, quietChunks = 0; const waiters = [];
     const frame = (k) => frames[k - k0Base];
 
@@ -598,6 +608,7 @@
           s.decided = r.ok || r.sure ? r.l : "?"; s.sure = r.sure;
           if (bank.preset && s.decided !== "?") bank.notePeak(s.peak);
           if (bank.preset && s.decided === "?" && !r.hint) s.decided = "-";   // clearly not one of the four: stay quiet
+          if (bank.worth && s.decided !== "-" && s.decided !== "?" && bank.worth(r)) learnFrom(s, r);
           if (s.decided !== "-") emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), lean: r.lean });
         }
         s.stage++;
@@ -651,21 +662,10 @@
       if (seg.low >= P.hang) {
         const s = seg, end = ((c + 1 - P.hang) * CHUNK) / SR;
         s.ended = true;
-        const take = async () => {
-          const tm = [], last = Math.min(nextFrame, s.k0 + P.tmplFrames);
-          for (let k = s.k0; k < last; k++) tm.push(frame(k));
-          let peak = -99; for (let k = s.k0; k < Math.min(nextFrame, Math.ceil(end * 100)); k++) peak = Math.max(peak, frameDb(k));
-          let nf = 0; for (const v of s.noise) nf += v;
-          let embs = null;
-          let e2 = null;
-          if (embedRun) { embs = {}; if (embedRun2) e2 = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); if (embedRun2) e2[D] = await embedRun2(x, m); } }
-          const loud = {}; for (const D of P.stages) { let n = 0; for (let k = s.k0; k < Math.min(nextFrame, s.k0 + nfOf(D)); k++) if (rise(k, s.noise) > P.keepDb) n++; loud[D] = n; }
-          return { tmpl: cep(tm, s.noise), embs, e2, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
-        };
         if (recording) {
           const cb = recording; recording = null;
           const need = s.k0 + P.tmplFrames;
-          if (nextFrame >= need) take().then(cb); else waiters.push({ need, run: () => take().then(cb) });
+          if (nextFrame >= need) takeOf(s, end).then(cb); else waiters.push({ need, run: () => takeOf(s, end).then(cb) });
         } else {
           const finish = () => {
             emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
@@ -673,8 +673,25 @@
           if (s.decided === undefined || (P.traceAll && s.stage < P.stages.length)) { s.done = finish; if (!s.pending) tryDecide(s, true); }
           else finish();
         }
-        seg = null; lastEnd = c; lastEndFrame = nextFrame;
+        seg = null; lastSeg = s; lastEnd = c; lastEndFrame = nextFrame;
       }
+    }
+    function learnFrom(s, r) {            // keep this sound as one more take, once enough of it is in and only if nothing else began meanwhile
+      const need = s.k0 + P.tmplFrames, run = () => {
+        if (seg !== s && !(s.ended && !seg && lastSeg === s)) return;
+        takeOf(s, need / 100).then((t) => { bank.learn(s.decided, t, r); emit({ type: "learn", t: t.t0, label: s.decided, p: r.raw, fit: r.fit }); }); };
+      if (nextFrame >= need) run(); else waiters.push({ need, run });
+    }
+    async function takeOf(s, end) {       // a sound as the bank keeps it: its first frames, fingerprints, loudness
+      const tm = [], last = Math.min(nextFrame, s.k0 + P.tmplFrames);
+      for (let k = s.k0; k < last; k++) tm.push(frame(k));
+      let peak = -99; for (let k = s.k0; k < Math.min(nextFrame, Math.ceil(end * 100)); k++) peak = Math.max(peak, frameDb(k));
+      let nf = 0; for (const v of s.noise) nf += v;
+      let embs = null;
+      let e2 = null;
+      if (embedRun) { embs = {}; if (embedRun2) e2 = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); if (embedRun2) e2[D] = await embedRun2(x, m); } }
+      const loud = {}; for (const D of P.stages) { let n = 0; for (let k = s.k0; k < Math.min(nextFrame, s.k0 + nfOf(D)); k++) if (rise(k, s.noise) > P.keepDb) n++; loud[D] = n; }
+      return { tmpl: cep(tm, s.noise), embs, e2, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
     }
     let queue = Promise.resolve();
     async function runVad() {

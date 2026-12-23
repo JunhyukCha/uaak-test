@@ -170,6 +170,34 @@ testLater("between two words that sound alike, the one that fits wins; without a
   const both = { jump: 0.4, action: 0.42 }; assert.strictEqual((await judge(both)).ok, false); let r = await judge(both, { jump: 1 }); assert(r.ok && r.l === "jump"); r = await judge(both, { action: 1 }); assert(r.ok && r.l === "action");
   r = await judge({ jump: 0.6 }); assert(Math.abs(r.p - 0.6) < 1e-9 && r.lean === 0); r = await judge({ jump: 0.6 }, {}); assert(Math.abs(r.p - 0.6) < 1e-9 && r.lean === 0);
 });
+testLater("learning while playing: an unclear word only when it fits, a clear one anywhere, never one that sounds like another word too", async () => {
+  const bank = V.createFollowBank([], null), worth = async (p, fits) => bank.worth(await judge(p, fits));
+  assert.strictEqual(await worth({ jump: 0.35 }, { jump: 1 }), true); assert.strictEqual(await worth({ jump: 0.35 }, { action: 1 }), false); assert.strictEqual(await worth({ jump: 0.6 }), false);
+  assert.strictEqual(await worth({ jump: 0.9 }), true); assert.strictEqual(await worth({ jump: 0.9 }, { action: 1 }), true); assert.strictEqual(await worth({ jump: 0.9, action: 0.85 }), false);
+  bank.playing = () => false; assert.strictEqual(await worth({ jump: 0.9 }, { jump: 1 }), false);
+});
+testLater("the follow-along takes always stay, only the last few learned ones are kept, and a word that was changed does not come back", async () => {
+  const bank = V.createFollowBank([], null), take = (v) => ({ tmpl: [Float32Array.from({ length: 12 }, () => v)], peak: -20, embs: null, maxP: 1, loud: null }), all = () => bank.bank.jump.map((x) => x.t[0][0]);
+  for (const v of [1, 2, 3]) bank.add("jump", take(v).tmpl, -20, false, null, 0.3); for (let v = 10; v < 20; v++) bank.learn("jump", take(v));
+  assert.deepStrictEqual(all(), [1, 2, 3, 15, 16, 17, 18, 19]); bank.clear("jump"); bank.learn("jump", take(9)); assert.deepStrictEqual(bank.labels(), []);
+});
+test("the judge never holds it against a sound that it is closer to the player's takes, also when it is almost the same", () => {
+  const model = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../../lib/follow.json"))), D = 200;
+  // the features of voice.js: d and f are distances (0 = the same), e is likeness (1 = the same); own takes 0.03 apart, the other words 0.12 away
+  const p = (near, learned) => { const d = 0.05 * near, f = 14 * near, e = 1 - 0.4 * near; return V.gbm(model, [d, d + 0.01, 0.12, d / 0.12, d - 0.12, 0.03, d / 0.03, d / 0.025, d / 0.11, f, 18, f / 18, f / 6, e, e - 0.03, 0.3, e - 0.3, 0.8, e - 0.8, 0, 0, 0, 0, 0.9, D, 0, 0.3, 0.9, learned, learned]); };
+  for (const learned of [0, 1, 3, 5]) { let last = 0; for (let near = 1; near >= 0; near -= 0.02) { const now = p(near, learned); assert(now >= last - 1e-9, `${learned} learned, distance ${near.toFixed(2)}: ${last} -> ${now}`); last = now; } assert(last > 0.8, `the same sound again, ${learned} learned: ${last}`); }
+});
+// the engine with made-up sounds: a hum over a quiet room, a voice detector that hears loudness, a judge that takes everything for "jump"
+testLater("a sound is learned as it was heard, but not when the next one begins before it is all in", async () => {
+  const learned = async (starts) => {
+    const bank = V.createFollowBank([], { base: 3, trees: [] }); bank.features = () => [{ l: "jump", x: [] }]; bank.add("jump", [], -20, false, null, 0.3);
+    const x = Float32Array.from({ length: 16000 * 3 }, (_, i) => 0.001 * Math.sin(i * 12.9898) * Math.sin(i * 78.233) + starts.reduce((a, t) => a + (i >= t * 16000 ? 0.3 * Math.exp(-(i / 16000 - t) * 14) : 0), 0) * Math.sin(i * 0.15) * Math.sin(i * 0.04));
+    const eng = V.createEngine({ sampleRate: 16000, bank, vad: async (inp, st) => [inp.reduce((a, v) => Math.max(a, Math.abs(v)), 0) > 0.05 ? 1 : 0, st] });
+    for (let i = 0; i < x.length; i += 512) await eng.push(x.subarray(i, i + 512)); await new Promise((r) => setTimeout(r, 5)); return bank.bank.jump.filter((t) => t.learned);
+  };
+  const one = await learned([1]); assert.strictEqual(one.length, 1); assert.strictEqual(one[0].t.length, V.P.tmplFrames);
+  assert.strictEqual((await learned([1, 2])).length, 2); assert.strictEqual((await learned([1, 1.42])).length, 1);
+});
 // 외친 말, with letters as wide as they are high
 const area = { x0: 0, x1: 960, y0: 60, y1: 534 }, blob = (x, y = S.GY - S.R) => ({ x, y, face: 1 }), wide = (t) => [...t].length;
 const words = (say, players, sec = 0.3, walls = []) => { const sh = Shout.createShouts(wide); say(sh); for (let f = 0; f < sec * 60; f++) sh.step(1 / 60, players, area, walls); return sh; };

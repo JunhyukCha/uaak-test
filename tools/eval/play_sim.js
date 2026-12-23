@@ -16,8 +16,8 @@ function show(name, plays) {
 async function worker([set, part, parts, setting]) {
   const V = require(path.join(REPO, "voice.js")), Stage = require(path.join(REPO, "stage.js")), Ride = require(path.join(REPO, "ride.js")), ort = require(E + "/node_modules/onnxruntime-web"); ort.env.wasm.numThreads = 1;
   for (const kv of setting.split(",").filter(Boolean)) { const [k, v] = kv.split("="); V.P[k] = +v; }
-  const model = JSON.parse(fs.readFileSync(path.join(REPO, "lib/follow.json"))), vad = await V.loadVad(ort, fs.readFileSync(path.join(REPO, "lib/silero_vad_v5.onnx"))), embed = await V.loadEmbed(ort, fs.readFileSync(path.join(REPO, "lib/fingerprint.onnx")));
-  const dir = `${E}/people_${set}`, all = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort(), step = Math.max(1, all.length / (+process.env.PEOPLE || all.length)), sids = []; for (let i = 0; i < all.length; i += step) sids.push(all[Math.floor(i)]);
+  const model = JSON.parse(fs.readFileSync(process.env.MODEL || path.join(REPO, "lib/follow.json"))), vad = await V.loadVad(ort, fs.readFileSync(path.join(REPO, "lib/silero_vad_v5.onnx"))), embed = await V.loadEmbed(ort, fs.readFileSync(path.join(REPO, "lib/fingerprint.onnx")));
+  const dir = `${E}/people_${set}`, all = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && new RegExp(process.env.ONLY || "").test(f)).sort(), step = Math.max(1, all.length / (+process.env.PEOPLE || all.length)), sids = []; for (let i = 0; i < all.length; i += step) sids.push(all[Math.floor(i)]);
   const plays = []; let skipped = 0;
   for (const [n, file] of sids.entries()) {
     if (n % parts !== part) continue;
@@ -30,14 +30,24 @@ async function worker([set, part, parts, setting]) {
     }
     if (IDS.some((id) => !(bank.bank[id] || []).length)) { skipped++; continue; }      // the game would ask again
     bank.tune();
-    for (const kind of KINDS) { const c = await play({ V, vad, embed, bank, who, clip, Ride, stage: (kind === "ride" ? Ride : Stage), kind, rnd: rand(1000 * n + (kind === "ride" ? 7 : 3) + 7919 * (+process.env.SEED || 0)) }); plays.push({ sid: who.sid, bg: who.cond.bg, kind, ...c }); }
+    // learning during play: a sound must never be compared with a take made from the very same recording (a real player never says a word twice alike), so those takes are hidden for it
+    const judged = bank.features, learned = bank.learn, note = (bank.note = { truth: [], now: 0, good: 0, bad: 0 }), at = (t) => note.truth.findLast((x) => t >= x.t0 - 0.15 && t <= x.t1 + 0.1);
+    bank.features = (q, D, skip) => {
+      const x = q.m && q.m.t != null ? at(q.m.t) : null, kept = {}; if (x && x.kind === "cmd") for (const l in bank.bank) { kept[l] = bank.bank[l]; bank.bank[l] = kept[l].filter((k) => k.src !== x.src || k.word !== x.id); }
+      const r = judged(q, D, skip); for (const l in kept) bank.bank[l] = kept[l]; return r;
+    };
+    bank.learn = (l, r) => {
+      const x = at(r.t0), ok = x && x.kind === "cmd" && x.id === l; if (process.env.ORACLE && !ok) return; note[ok ? "good" : "bad"]++;
+      learned(l, r); const k = bank.bank[l][bank.bank[l].length - 1]; if (x && x.kind === "cmd") { k.src = x.src; k.word = x.id; }
+    };
+    for (const [turn, kind] of KINDS.entries()) { const c = await play({ V, vad, embed, bank, who, clip, Ride, stage: (kind === "ride" ? Ride : Stage), kind, rnd: rand(1000 * n + (kind === "ride" ? 7 : 3) + 7919 * (+process.env.SEED || 0) + 101 * (turn >> 1)) }); plays.push({ sid: who.sid, bg: who.cond.bg, kind, turn, good: note.good, bad: note.bad, ...c }); note.good = note.bad = 0; }
   }
   process.send({ plays, skipped }, () => process.exit(0));
 }
 
 async function play({ V, vad, embed, bank, who, clip, Ride, stage: Rules, kind, rnd }) {
   const any = (a, b) => a + rnd() * (b - a), pick = (l) => l[Math.floor(rnd() * l.length)], db = (v) => 10 ** (v / 20), bg = clip(who.bg);
-  const st = Rules.createStage(Rules.LEVELS[0], 1), me = st.players[0], truth = [], events = [], on = [];      // on: the sounds in the air now
+  const st = Rules.createStage(Rules.LEVELS[0], 1), me = st.players[0], truth = (bank.note.truth = []), events = [], on = [];      // on: the sounds in the air now
   let now = 0, said = null, quiet = 0;
   bank.fits = () => st.fits(0);
   const eng = V.createEngine({ sampleRate: SR, vad, embed, bank, onEvent: (e) => {
@@ -46,8 +56,8 @@ async function play({ V, vad, embed, bank, who, clip, Ride, stage: Rules, kind, 
   } });
   const start = (x, gain) => { const s = { x, i: 0, gain, off: Infinity }; on.push(s); return s; };
   function say(id, gain, fun) {
-    const [a, n, v0, v1] = pick(who.takes[id]), s = start(clip([a, n]), db(gain)), f = st.fits(0);
-    said = { id, s, t0: now + v0 / SR, t1: now + v1 / SR, end: now + v1 / SR }; truth.push(Object.assign(said, { kind: "cmd", label: id, fits: f[id] >= 0.5 && f[id] === Math.max(...IDS.map((k) => f[k])), fun: !!fun }));
+    const [a, n, v0, v1, src] = pick(who.takes[id]), s = start(clip([a, n]), db(gain)), f = st.fits(0);
+    said = { id, src, s, t0: now + v0 / SR, t1: now + v1 / SR, end: now + v1 / SR }; truth.push(Object.assign(said, { kind: "cmd", label: id, fits: f[id] >= 0.5 && f[id] === Math.max(...IDS.map((k) => f[k])), fun: !!fun }));
   }
   const long = () => (said ? now - said.t0 : 0);      // how long the word has been going on; nobody lets go of a held word at once, but gives up after a while when nothing happens
   function hush() { if (said && said.s.off === Infinity && long() > 0.3) { said.s.off = said.s.i; said.t1 = said.end = Math.min(said.t1, now + 0.05); } }
@@ -127,7 +137,9 @@ if (process.send) worker(JSON.parse(process.argv[2])); else (async () => {
     if (got.some((r) => !r)) { console.log("!! a part failed, no result for", setting); process.exitCode = 1; continue; }
     const plays = got.flatMap((r) => r.plays), left = got.reduce((s, r) => s + r.skipped, 0);
     console.log(`== ${set} ${setting || "(voice.js as it is)"}: ${plays.length} plays, ${Math.round((Date.now() - t0) / 1000)} s${left ? `, ${left} people without all takes left out` : ""}`);
-    for (const k of KINDS) console.log(show(k, plays.filter((c) => c.kind === k)));
+    for (const k of new Set(KINDS)) console.log(show(k, plays.filter((c) => c.kind === k)));
+    if (KINDS.length > 2) for (let t = 0; t < KINDS.length; t += 2) console.log(show("판 " + (t / 2 + 1), plays.filter((c) => c.turn >> 1 === t / 2)));
+    { const g = plays.reduce((s, c) => s + c.good, 0), b = plays.reduce((s, c) => s + c.bad, 0); if (g + b) console.log(`       배운 소리: 한 사람이 1분에 ${((g + b) / (plays.reduce((s, c) => s + c.now, 0) / 60)).toFixed(1)}개, 이 중 잘못 배운 것 ${(100 * b / (g + b)).toFixed(1)}%`); }
     if (KINDS.length > 1) { console.log(show("all", plays)); console.log(show("quiet", plays.filter((c) => c.bg === "quiet"))); console.log(show("noisy", plays.filter((c) => c.bg !== "quiet"))); }
     if (process.env.JSON_OUT) fs.appendFileSync(process.env.JSON_OUT, JSON.stringify({ set, setting, plays }) + "\n");
   }

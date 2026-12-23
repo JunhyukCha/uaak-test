@@ -46,7 +46,7 @@
     if (e.type === "level") { lastDb = e.db; floorDb = e.floor; return; }
     if (e.type === "hold") return;
     if (e.type === "error") { note({ ev: "error", msg: String(e.error && e.error.message || e.error) }); return; }
-    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), lim: e.lim && +e.lim.toFixed(2), stage: e.stage, lean: e.lean && +e.lean.toFixed(2), at: e.at && +e.at.toFixed(3), dur: e.dur, mode });
+    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), lim: e.lim && +e.lim.toFixed(2), stage: e.stage, lean: e.lean && +e.lean.toFixed(2), p: e.p && +e.p.toFixed(2), at: e.at && +e.at.toFixed(3), dur: e.dur, mode });
   });
 
   async function loadModel() {            // Silero VAD (2 MB) + the sound model on the ONNX runtime; once per visit
@@ -720,6 +720,7 @@
     hitChip(id); shout(ME, id, e.loud, SOUNDS.find((s) => s.id === id).key);
   }
   // what the stage asks for right now, as this player's words: the voice engine favours a word that fits (voice.js, leans). Only in a stage; the tests and cards judge every word alike
+  bank.playing = () => mode === "play" && !keyboardOnly;      // the voice engine learns from what is shouted in a stage, never from the cards or a voice played back
   bank.fits = () => { const f = mode === "play" && stage.fits ? stage.fits(ME) : null; return f && Object.fromEntries(SOUNDS.map((s) => [s.key, f[s.id]])); };
   on((e) => {
     if (mode !== "play" || keyboardOnly) return;

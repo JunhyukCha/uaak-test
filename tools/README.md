@@ -24,15 +24,20 @@ parquet 대신 원본 압축 파일로도 됨: `eval/prep_raw.py` 맨 위에 적
 
 ## 따라하기 판정(`lib/follow.json`) 다시 학습하기
 
+한 사람당 네 말을 3번씩 따라 하고, 그 뒤에 같은 말을 여러 번 외치는 녹음을 만들어 진짜 엔진에 돌림. 소리마다 특징을 두 번 뽑음: 따라하기 3개만 있을 때와, 그 앞에서 배운 소리가 섞였을 때(잘못 배운 것도 그대로). 시험에 쓰는 83명은 들어가지 않음.
+
 ```
-cd /home/claude/qbe/run && python3 gen_train3.py                 # 학습용 393명 녹음 만들기 → eval/sessions_train3
-cd ../follow
-node dump.js /home/claude/eval/sessions_train3 t3_0.json 0 2     # 실제 엔진을 돌려 특징 뽑기 (2개로 나눠서)
-node dump.js /home/claude/eval/sessions_train3 t3_1.json 1 2
-DROP=17,18,22,23,26 python3 train_follow.py "t3_*.json" follow_new.json
+cd /home/claude/bbet/tools/qbe/follow && python3 sc_train.py                                  # data/raw의 Speech Commands에서 학습용 사람 고르기
+for s in train dev; do for p in 0 1 2 3; do python3 gen_learn.py $s $p 4 & done; wait; done    # 444판, 88판
+mkdir -p /home/claude/learn && cd /home/claude/learn
+node /home/claude/bbet/tools/qbe/follow/dump_learn.js dev && node /home/claude/bbet/tools/qbe/follow/dump_learn.js train      # 2분, 9분
+python3 /home/claude/bbet/tools/qbe/follow/train_learn.py follow_new.json                      # 1분. dev 점수도 보여 줌
 ```
 
-학습 단계는 같은 특징 파일로 돌리면 지금 게임에 있는 모델(반올림 전)과 똑같이 나오는 것을 확인함. `lib/follow.json`은 크기를 줄이려고 숫자를 유효숫자 6자리로 반올림한 것.
+- 배운 예시가 많을수록 **틀린 소리도** 가장 가까운 예시와 가까워짐. 그래서 예시 개수를 특징으로 같이 줌. 이것 없이 예시만 늘리면 친구 말에 반응이 13% → 23%로 늘어남.
+- "예시와 비슷할수록 더 믿기"를 규칙으로 걸어 둠(`BETTER`). 없을 때는 배운 소리와 거의 똑같은 소리를 오히려 의심해서, 늘 똑같이 말하는 사람이 달리기에서 막혔음.
+- 다 돌린 뒤에는 아래 83명 점수, `eval/play_sim.js`, 목소리로 하는 `browser/match_test.js`를 모두 보기. 위의 문제는 `match_test.js`에서만 보였음.
+- 예전 방식(따라하기 3개만, `qbe/run/gen_train3.py` → `dump.js` → `train_follow.py`)은 비교할 때를 위해 남겨 둠.
 
 ## 점수 재기 (83명)
 
@@ -55,7 +60,15 @@ cd /home/claude/eval && for p in 0 1 2 3; do python3 play_people.py test $p 4 & 
 CAP=60 node play_sim.js test lean=0 ""      # 끈 것과 지금 것을 차례로. 하나에 2분쯤
 ```
 
-숫자는 `dev`(73명)로 고르고, 마지막에 `test`(83명)로 한 번만 확인하기. 사람마다 똑같이 한 표. 가짜 플레이어의 습관은 만든 것이라 **절댓값보다 앞뒤 차이**를 보기. 조용한 방과 시끄러운 방(개 짖는 소리, 아기 울음이 계속 나는 방도 있음)을 나눠서 보여 줌.
+숫자는 `dev`(73명)로 고르고, 마지막에 `test`(83명)로 한 번만 확인하기. 사람마다 똑같이 한 표. 가짜 플레이어의 습관은 만든 것이라 **절댓값보다 앞뒤 차이**를 보기. 조용한 방과 시끄러운 방(개 짖는 소리, 아기 울음이 계속 나는 방도 있음)나눠서 보여 줌.
+
+게임하면서 배우기(`learn`)를 잴 때는 녹음이 더 많이 든 묶음으로 네 스테이지를 이어서 달림. 뒤쪽 판일수록 배운 소리가 쌓임. 방금 배운 것과 똑같은 녹음이 나오면 그 예시는 가리고 판정함(진짜 사람은 똑같이 두 번 말하지 못함).
+
+```
+for p in 0 1 2 3; do TAKES=24 python3 play_people.py test $p 4 & done; wait                      # people_test24
+for p in 0 1 2 3; do SHIFT=1 TAKES=24 python3 play_people.py test $p 4 & done; wait              # people_test24x: 게임 중에는 모두 더 빠르고 높고 크게 말함
+STAGE=run,ride,run,ride CAP=60 node play_sim.js test24 learn=0 ""                                 # 하나에 4분쯤
+```
 
 ## 브라우저 시험 (`browser/`)
 
