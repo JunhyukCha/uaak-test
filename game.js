@@ -421,7 +421,7 @@
     card.classList.add("wide");
     card.querySelectorAll(".games button").forEach((b) => (b.onclick = () => playOne(GAMES[b.dataset.i])));
     const mine = [...card.querySelectorAll(".games canvas")]; let k = 0;                      // the pictures, one after another so that the page never stands still
-    const next = () => { if (k >= mine.length || !mine[k].isConnected) return; picture(GAMES[k], mine[k]); k++; setTimeout(next, 0); }; next();
+    const next = () => { if (k >= mine.length || !mine[k].isConnected) return; picture(GAMES[k], mine[k]); k++; setTimeout(next, 0); }; RunDraw.ready.then(next, next);
   }
   function playOne(level) { course = [level]; match = Match.createMatch([0], 1, 1); keepWord(); testScreen(); }
   function freeEnd() {
@@ -675,10 +675,11 @@
 
   // ---------- the stage ----------
   const cv = $("game"), cx = cv.getContext("2d");
-  const { H, GY, R, STAR_R } = Stage;
+  const { R, STAR_R } = Stage;
   const ME = 0;                            // which blob this microphone steers (one player for now; the stage takes any number)
   const COLORS = ["#ff5d4f", "#4f9dff", "#ffb52e", "#a56bff"];
-  const shouts = Shout.createShouts((text) => { cx.font = `100px ${Shout.LOOK.font}`; return cx.measureText(text).width / 100; });
+  const lookNow = () => LOOKS[stage.kind], colorOf = (i) => { const c = lookNow().colors || COLORS; return c[i % c.length]; }, letters = () => lookNow().words || Shout.LOOK;      // a look may bring its own player colours and its own letters
+  const shouts = Shout.createShouts((text) => { cx.font = `100px ${letters().font}`; return cx.measureText(text).width / 100; });
   let mode = "title", stage = null, parts = [], ending = false, flash = {}, view = { s: 1, w: 960, h: 540, dpr: 1 };
   const cam = { x: 0, y: 0 };              // the upper left corner of the screen, in stage units
   function newStage() {
@@ -698,12 +699,8 @@
   function hitChip(k) { const el = $("c-" + k); if (!el) return; el.classList.add("hit"); clearTimeout(flash[k]); flash[k] = setTimeout(() => el.classList.remove("hit"), 260); }
 
   function onFx(name, p, d) {              // what happened in the stage -> sounds and flying bits
-    if (LOOKS[stage.kind].fx(name, p, d, kit, stage)) return;
-    if (name === "jump") { sfx.jump(d); puff(p.x, p.y + R, 5); }
-    else if (name === "butt") sfx.bonk();
-    else if (name === "huh") sfx.huh();
-    else if (name === "crack") { planks(d, p.face); sfx.crack(); }
-    else if (name === "land") puff(p.x, p.y + R, 4);
+    if (lookNow().fx(name, p, d, kit, stage)) return;
+    if (name === "huh") sfx.huh();
     else if (name === "star") { puff(d.x, d.y, 6, "#ffd23f"); sfx.star(); }
     else if (name === "fall") { sfx.fall(); shouts.say(p.i, "풉", { hollow: true, sub: "떨어졌다", at: { x: p.x, y: p.y } }); }
     else if (name === "goal") sfx.win();
@@ -743,15 +740,14 @@
     if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) hush(ME); }
   });
 
-  function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0", plank: false }); }
-  const wave = (x, y, reach, i) => parts.push({ x, y, vx: 0, vy: 0, reach, life: 0.4, color: COLORS[i % COLORS.length] });      // how far a shout is heard
-  function planks(c, face) { for (let i = 0; i < 7; i++) parts.push({ x: c.x + 32, y: c.y + 32, vx: (Math.random() - 0.3) * 520 * face, vy: -200 - Math.random() * 420, r: 0, a: Math.random() * 6, va: (Math.random() - 0.5) * 18, life: 1.2, plank: true }); }
+  function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0" }); }
+  const wave = (x, y, reach, i) => parts.push({ x, y, vx: 0, vy: 0, reach, life: 0.4, color: colorOf(i) });      // how far a shout is heard
   function stepFx(dt) {
-    for (const p of parts) { p.life -= dt; if (p.reach) continue; p.vy += (p.plank ? Config.tune.gravity : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
+    for (const p of parts) { p.life -= dt; if (p.reach) continue; p.vy += 300 * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
     parts = parts.filter((p) => p.life > 0);
   }
   function step(dt) {
-    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); LOOKS[stage.kind].trail(stage, dt, kit); stepFx(dt);
+    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); lookNow().trail(stage, dt, kit); stepFx(dt);
     if (stage.players.slice(0, match.players).every((p) => p.goalT) && !ending) {           // everybody is there: let the last hop be seen, then the points
       ending = true; const mine = stage;
       setTimeout(() => { if (stage === mine && mode === "play") stageEnd(); }, stage.outro * 1000);
@@ -812,77 +808,19 @@
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
-    const f = LOOKS[stage.kind].frame, s = Math.min(cv.height / f.h, cv.width / f.w);
+    const f = lookNow().frame, s = Math.min(cv.height / f.h, cv.width / f.w);
     view = { s, w: cv.width / s, h: cv.height / s, dpr };
   }
   addEventListener("resize", resize);
-  // the words of a sign with this player's own words in it, and the board it is written on
+  // the words of a sign with this player's own words in it
   const say = (raw) => raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
-  function signBoard([x, raw]) {
-    const text = say(raw);
-    cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
-    return { text, x: x - w / 2, y: GY - 118, w, h: 48 };
-  }
   function stepShouts(dt) {
     if (mode !== "play") shouts.hush();
     if (!shouts.list.length) return;
     const top = $("hud").getBoundingClientRect().bottom * view.dpr / view.s + cam.y;
-    shouts.step(dt, stage.players, { x0: cam.x + 8, x1: cam.x + view.w - 8, y0: top + 6, y1: cam.y + view.h - 6 }, LOOKS[stage.kind].walls(stage));
-  }
-  function runWalls() {
-    const L = stage.level; return [...L.ground.map(([a, b]) => ({ x: a, y: GY, w: b - a, h: 300 })), ...L.blocks.map(([a, b, h]) => ({ x: a, y: GY - h, w: b - a, h })), ...stage.crates.filter((c) => !c.broken), ...L.signs.map(signBoard)];
+    shouts.step(dt, stage.players, { x0: cam.x + 8, x1: cam.x + view.w - 8, y0: top + 6, y1: cam.y + view.h - 6 }, lookNow().walls(stage), letters().head);
   }
   function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect ? cx.roundRect(x, y, w, h, r) : cx.rect(x, y, w, h); }
-  function drawBg(t) {
-    const top = cam.y, camX = cam.x;
-    cx.fillStyle = "#9fe0ff"; cx.fillRect(camX, top, view.w, view.h);
-    cx.fillStyle = "#c6edff"; cx.fillRect(camX, GY - 210, view.w, 80);
-    const span = 420 * 8;                               // clouds, slow
-    for (let i = 0; i < 8; i++) {
-      const x = ((i * 420 + (i * 137) % 200 - camX * 0.6) % span + span) % span - 420 + camX;
-      const y = top + 60 + ((i * 53) % 90);
-      cx.fillStyle = "#ffffff"; cx.strokeStyle = INK; cx.lineWidth = 3;
-      cx.beginPath(); cx.ellipse(x, y, 54, 22, 0, 0, 7); cx.ellipse(x + 40, y - 12, 36, 24, 0, 0, 7); cx.fill(); cx.stroke();
-    }
-    const hs = 520 * 7;                                 // hills
-    for (let i = 0; i < 7; i++) {
-      const x = ((i * 520 - camX * 0.4) % hs + hs) % hs - 520 + camX;
-      cx.fillStyle = i % 2 ? "#7fd6a0" : "#6cc98e"; cx.strokeStyle = INK; cx.lineWidth = 3;
-      cx.beginPath(); cx.ellipse(x, GY + 10, 260, 150 + (i % 3) * 30, 0, Math.PI, 0); cx.fill(); cx.stroke();
-    }
-  }
-  function drawWorld(t) {
-    const LEVEL = stage.level;
-    for (const [a, b] of LEVEL.ground) {
-      cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4;
-      rr(a, GY, b - a, 300, 10); cx.fill(); cx.stroke();
-      cx.fillStyle = "#5cc46a"; rr(a - 4, GY - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
-      cx.fillStyle = "#b07438"; for (let x = a + 30; x < b - 20; x += 90) { cx.beginPath(); cx.ellipse(x, GY + 50 + (x % 40), 9, 6, 0, 0, 7); cx.fill(); }
-    }
-    for (const [a, b, h] of LEVEL.blocks) {
-      cx.fillStyle = "#c98a4b"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(a, GY - h, b - a, h + 6, 10); cx.fill(); cx.stroke();
-      cx.fillStyle = "#5cc46a"; rr(a - 4, GY - h - 4, b - a + 8, 20, 10); cx.fill(); cx.stroke();
-    }
-    for (const sign of LEVEL.signs) {
-      const x = sign[0], b = signBoard(sign);
-      cx.fillStyle = "#8a5a2b"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(x - 4, GY - 70, 8, 70); cx.strokeRect(x - 4, GY - 70, 8, 70);
-      cx.fillStyle = "#fffaf0"; rr(b.x, b.y, b.w, b.h, 10); cx.fill(); cx.stroke();
-      cx.fillStyle = INK; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText(b.text, x, GY - 93);
-    }
-    for (const c of stage.crates) {
-      if (c.broken) continue;
-      cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 4; rr(c.x, c.y, c.w, c.h, 6); cx.fill(); cx.stroke();
-      cx.lineWidth = 3; cx.beginPath(); cx.moveTo(c.x + 10, c.y + 10); cx.lineTo(c.x + c.w - 10, c.y + c.h - 10); cx.moveTo(c.x + c.w - 10, c.y + 10); cx.lineTo(c.x + 10, c.y + c.h - 10); cx.stroke();
-    }
-    stage.stars.forEach((s, i) => { if (s.by < 0) drawStar(s.x, s.y + Math.sin(t * 3 + i) * 4, STAR_R); });
-    const gx = LEVEL.goal;                               // flag
-    cx.fillStyle = "#fffaf0"; cx.strokeStyle = INK; cx.lineWidth = 4; cx.fillRect(gx - 5, GY - 190, 10, 190); cx.strokeRect(gx - 5, GY - 190, 10, 190);
-    cx.fillStyle = "#ffd23f"; cx.beginPath(); cx.moveTo(gx + 5, GY - 188);
-    for (let i = 0; i <= 8; i++) cx.lineTo(gx + 5 + i * 11, GY - 188 + Math.sin(t * 6 + i) * 5);
-    for (let i = 8; i >= 0; i--) cx.lineTo(gx + 5 + i * 11, GY - 128 + Math.sin(t * 6 + i) * 5);
-    cx.closePath(); cx.fill(); cx.stroke();
-    cx.fillStyle = INK; cx.font = "24px Jua, sans-serif"; cx.textAlign = "center"; cx.fillText("골!", gx + 50, GY - 156 + Math.sin(t * 6 + 4) * 4);
-  }
   function drawStar(x, y, r) {
     cx.fillStyle = "#ffd23f"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.lineJoin = "round"; cx.beginPath();
     for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, q = i % 2 ? r * 0.48 : r; cx.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
@@ -894,7 +832,7 @@
     const sx = 1 + sq * 0.22 + wob, sy = 1 - sq * 0.22 - wob;
     cx.save(); cx.translate(P.x, P.y + R * (1 - sy));
     cx.scale(sx, sy);
-    cx.fillStyle = COLORS[P.i % COLORS.length]; cx.strokeStyle = INK; cx.lineWidth = 4;
+    cx.fillStyle = colorOf(P.i); cx.strokeStyle = INK; cx.lineWidth = 4;
     cx.beginPath(); cx.ellipse(0, 0, R + 2, R, 0, 0, 7); cx.fill(); cx.stroke();
     cx.fillStyle = "rgba(255,255,255,.35)"; cx.beginPath(); cx.ellipse(-9, -12, 8, 5, -0.5, 0, 7); cx.fill();
     const look = P.face * 3;                             // eyes
@@ -916,7 +854,6 @@
     for (const p of parts) {
       cx.globalAlpha = Math.min(1, p.life * 2);
       if (p.reach) { cx.beginPath(); cx.arc(p.x, p.y, p.reach * (1 - (p.life / 0.4) ** 3), 0, 7); cx.strokeStyle = INK; cx.lineWidth = 13; cx.stroke(); cx.strokeStyle = p.color; cx.lineWidth = 7; cx.stroke(); }
-      else if (p.plank) { cx.save(); cx.translate(p.x, p.y); cx.rotate(p.a); cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(-16, -5, 32, 10); cx.strokeRect(-16, -5, 32, 10); cx.restore(); }
       else { cx.fillStyle = p.color; cx.strokeStyle = INK; cx.lineWidth = 2; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); cx.stroke(); }
     }
     cx.globalAlpha = 1;
@@ -924,16 +861,7 @@
   // one look per kind of stage: how much of it fits the screen (frame), where the camera goes, what is drawn under and over the shouted words,
   // what a shouted word keeps off (walls), and its own sounds and flying bits (fx answers false for what is the same everywhere)
   const kit = { rr, blob: drawBlob, star: (x, y) => drawStar(x, y, STAR_R), say, sfx, puff, wave, calm };
-  const LOOKS = {
-    run: {
-      frame: { h: H, w: 480 },                                 // a phone held upright still sees 480 units of the stage
-      camera(stage, view, cam, dt) { const x = stage.players[ME].x - view.w * 0.36; cam.x = cam.x === null ? x : cam.x + (x - cam.x) * Math.min(1, dt * 5); cam.y = H - view.h; },
-      under: (cx, stage, view, cam, kit, t) => drawBg(t),
-      over(cx, stage, view, cam, kit, t) { drawWorld(t); for (const p of stage.players) drawBlob(p, t); },
-      walls: runWalls, fx: () => false, trail() {},
-    },
-    ride: RideDraw, mini: MiniDraw,
-  };
+  const LOOKS = { run: RunDraw, ride: RideDraw, mini: MiniDraw };
   // a small picture of a game a few seconds in, for 골라 하기: drawn with the big pen, then copied
   function picture(level, to) {
     const was = { stage, view, x: cam.x, y: cam.y }, look = LOOKS[level.kind]; stage = RULES[level.kind].createStage(level, 1);
@@ -948,10 +876,10 @@
   function loop(now) {
     const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now;       // never back in time: the first picture can carry an earlier time than `last`
     if (mode === "play") step(dt);
-    const lead = stage.players[ME], look = LOOKS[stage.kind], t = now / 1000; look.camera(stage, view, cam, dt);
+    const lead = stage.players[ME], look = lookNow(), t = now / 1000; look.camera(stage, view, cam, dt);
     cx.setTransform(view.s, 0, 0, view.s, -cam.x * view.s, -cam.y * view.s);
     stepShouts(dt);
-    look.under(cx, stage, view, cam, kit, t); Shout.draw(cx, shouts.list, (i) => COLORS[i % COLORS.length], t, calm);     // behind everything the game is played with: a word never hides a blob, a star or an edge
+    look.under(cx, stage, view, cam, kit, t); Shout.draw(cx, shouts.list, colorOf, t, calm, letters());     // behind everything the game is played with: a word never hides a blob, a star or an edge
     look.over(cx, stage, view, cam, kit, t); drawFx();
     if (mode === "play") {
       $("lvl").style.width = pct(lastDb) + "%"; $("thr").style.left = pct(onLevel()) + "%";

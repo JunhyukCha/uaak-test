@@ -4,6 +4,7 @@ paths:
   - "/index.html"
   - "/tune.js"
   - "/shout.js"
+  - "/run_draw.js"
   - "/ride_draw.js"
   - "/mini_draw.js"
 ---
