@@ -5,6 +5,7 @@ paths:
   - "/tune.js"
   - "/shout.js"
   - "/ride_draw.js"
+  - "/mini_draw.js"
 ---
 
 # 화면 코드 규칙

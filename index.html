@@ -77,6 +77,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .test div b.long{font-size:22px;line-height:1.7;overflow-wrap:anywhere}
 .test small{font-size:13px;color:#4a4560}
 .test .play{display:block;margin:6px auto 0;min-height:36px;padding:3px 8px 1px;font-size:13px;border-width:2px;box-shadow:2px 2px 0 var(--ink)}
+.card.wide{width:min(980px,100%)}
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:12px;margin-top:12px}
+.card .games button{padding:6px 6px 4px;display:grid;gap:2px;justify-items:center}
+.games canvas{width:100%;height:auto;aspect-ratio:4/3;border:3px solid var(--ink);border-radius:10px;background:var(--sky)}
+.games b{font-weight:400;font-size:18px;line-height:1.2}
+.games small{font-size:13px;color:#4a4560}
 @media (pointer:coarse){.kb{display:none}}
 </style>
 <div id="overlay"><div class="card" id="card" role="dialog" aria-live="polite"></div></div>
@@ -90,9 +96,36 @@ button{font:inherit;color:inherit;cursor:pointer}
 <script src="tune.js"></script>
 <script src="stage.js"></script>
 <script src="ride.js"></script>
+<script src="mini.js"></script>
+<!-- games -->
+<script src="games/fishing.js"></script>
+<script src="games/cannon.js"></script>
+<script src="games/volley.js"></script>
+<script src="games/tightrope.js"></script>
+<script src="games/stack.js"></script>
+<script src="games/ski.js"></script>
+<script src="games/rope.js"></script>
+<script src="games/burger.js"></script>
+<script src="games/elevator.js"></script>
+<script src="games/robot.js"></script>
+<script src="games/octopus.js"></script>
+<script src="games/submarine.js"></script>
+<script src="games/cave.js"></script>
+<script src="games/golf.js"></script>
+<script src="games/space.js"></script>
+<script src="games/cross.js"></script>
+<script src="games/sheep.js"></script>
+<script src="games/moles.js"></script>
+<script src="games/statues.js"></script>
+<script src="games/blocks.js"></script>
+<script src="games/pinball.js"></script>
+<script src="games/memory.js"></script>
+<script src="games/choir.js"></script>
+<!-- /games -->
 <script src="shout.js"></script>
 <script src="friends.js"></script>
 <script src="ride_draw.js"></script>
+<script src="mini_draw.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
