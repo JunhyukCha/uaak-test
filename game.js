@@ -1,11 +1,14 @@
 // 우아악벧 (working title): steer a blob with silly sounds. This file: screens, microphone, drawing.
-// The rules live in words.js (which word), match.js (rounds, points) and stage.js (the stage, any number of blobs).
+// The rules live in words.js (which word), match.js (rounds, points) and one file per kind of stage: stage.js (달리기) and ride.js (욕조 타기). Every stage takes the same four commands.
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
   // the player chooses the word for each action (nothing preset); key = the word, rom = its pronunciation [IPA]
   const { ACTIONS, clean, bare, ipaOf, pickWords, pickFor, fit, problem, shuffled } = Words;
   const SOUNDS = ACTIONS.map((a) => ({ ...a, key: "", rom: "" }));
+  // the stages of a round, in this order. Each level says which kind it is, what it is called and what the four keys do in it
+  const COURSE = [...Stage.LEVELS, ...Ride.LEVELS];
+  let only = -1;                          // on the first screen one of them can be picked to play alone (-1: all of them)
   const TAKES = 3, STORE = "uaak-follow-v2", VOICE_STORE = "uaak-voice-follow-v2", WORD_STORE = "uaak-words-v1";
   const LONG = [];   // words of the actions that go on while the sound goes on
   function setWords(ws) {
@@ -204,6 +207,9 @@
     jump(l) { this.tone(260, 620 + 300 * l, 0.16, "sine", 0.07); },
     bonk() { this.noise(0.08, 0.1, 900); this.tone(180, 90, 0.1, "square", 0.04); },
     crack() { this.noise(0.22, 0.12, 2400); },
+    honk() { this.tone(300, 420, 0.12, "triangle", 0.05); },
+    quack() { const f = 520 + Math.random() * 240; setTimeout(() => this.tone(f, f * 0.55, 0.1, "square", 0.015), Math.random() * 160); },
+    splash() { this.noise(0.5, 0.12, 1500); this.tone(420, 90, 0.4, "sine", 0.06); },
     fall() { this.tone(700, 140, 0.55, "triangle", 0.06); },
     huh() { this.tone(330, 470, 0.12, "triangle", 0.05); setTimeout(() => this.tone(470, 330, 0.12, "triangle", 0.05), 120); },
     star() { this.tone(880, 1320, 0.12, "sine", 0.05); },
@@ -241,16 +247,16 @@
     flow++; match = null; if (engine) engine.cancelRecord();
     mode = "title"; $("hud").hidden = true;
     show(`<h1>우아악<em>벧</em></h1><p>이상한 말을 외쳐서 조종하는 바보 게임 · 시험판</p>
-      <p class="small">아래 네 말로 시작해요. 한 게임은 ${Match.ROUNDS}판이고, 판마다 말 하나가 새 말로 바뀌어요.<br>말마다 3번씩 외치면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
+      <p class="small">아래 네 말로 ${COURSE.map((l) => l.name).join(", ")}를 이어서 해요. 모두 ${Match.ROUNDS}판, 판마다 말 하나가 바뀌어요.<br>말마다 3번씩 외치면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
       <div class="words" style="display:grid;grid-template-columns:auto 1fr;gap:.4em .6em;align-items:center;max-width:420px;margin:0 auto">${SOUNDS.map((s, i) => `<label for="w${i}" style="text-align:right">${s.act}${s.long ? "<small> (길게)</small>" : ""}</label>
         <div style="text-align:left"><input id="w${i}" type="text" value="${s.key}" placeholder="예: ${s.ex}" autocomplete="off" maxlength="20" style="font-size:1.15em;padding:.25em .5em;border-radius:10px;border:2px solid #1e1b2e;width:min(48vw,200px)"> <small id="wi${i}"></small></div>`).join("")}</div>
       <p class="msg" id="werr"></p>
       <div class="row"><button id="roll" type="button">🎲 다시 뽑기</button></div>
       <div class="row"><button class="go" id="b2" type="button">게임 시작</button></div>
-      <div class="row"><button id="b9" type="button">소리 테스트</button><button id="b7" type="button" hidden>따라하기 다시</button><button id="b8" type="button">글자 확인 테스트</button></div>
+      <div class="row"><button id="pick" type="button"></button><button id="b9" type="button">소리 테스트</button><button id="b7" type="button" hidden>따라하기 다시</button><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
       <p class="small" id="prep">${prepText}</p>
-      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 오른쪽, ← 왼쪽, 스페이스 점프(Shift는 크게), X 박치기 <button id="b3" type="button">키보드로 하기</button></p>
+      <p class="small kb">마이크가 없으면 키보드로도 돼요: → 오른쪽, ← 왼쪽, 스페이스 점프(Shift는 크게), X 액션 <button id="b3" type="button">키보드로 하기</button></p>
       <p class="small">발음 확인: <a href="https://github.com/lingjzhu/zipa" target="_blank" rel="noopener">ZIPA</a> (Zhu et al. 2025, CC BY 4.0) · 목소리 감지: Silero VAD (MIT)</p>`);
     const read = () => SOUNDS.map((_, i) => clean($("w" + i).value));
     const ipa = () => read().forEach((w, i) => { $("wi" + i).textContent = w ? `[${ipaOf(w)}]` : ""; });
@@ -272,6 +278,8 @@
       const err = check(); if (err) { $("werr").textContent = err; return false; }
       setWords(read()); saveWords(); return true;
     };
+    const picked = () => { $("pick").textContent = "스테이지: " + (only < 0 ? "차례로" : COURSE[only].name + "만"); };     // for trying one stage without playing through the others
+    $("pick").onclick = () => { only = only + 1 >= COURSE.length ? -1 : only + 1; picked(); }; picked();
     $("b2").onclick = () => { if (take()) begin(playMatch, false); };
     $("b9").onclick = () => { if (take()) begin(practice, false); };
     $("b7").onclick = () => { if (take()) begin(practice, true); };
@@ -384,9 +392,9 @@
   // 소리 테스트: follow along with the words on the first screen, then try them out (no game)
   async function practice() { mode = "calibrate"; await teachMissing(null); testScreen(); }
 
-  // ---------- one game: rounds of [a new word -> say it 3 times -> the stage -> points] ----------
-  let match = null;
-  function playMatch() { flow++; match = Match.createMatch(Match.plan(ACTIONS.length)); playRound(); }
+  // ---------- one game: rounds of [a new word -> say it 3 times -> the stages, one after another with the same words -> points] ----------
+  let match = null, course = COURSE;       // course: the stages of a round
+  function playMatch() { flow++; course = only < 0 ? COURSE : [COURSE[only]]; match = Match.createMatch(Match.plan(ACTIONS.length), 1, course.length); playRound(); }
   async function playRound() {
     mode = "calibrate"; $("hud").hidden = true;
     do await getWord(); while (!keyboardOnly && !(await teachMissing(match.slot)));   // "다른 말 받기" on the way: get another word
@@ -462,6 +470,7 @@
     save(); saveWords(); saveVoices();
     return true;
   }
+  const topic = (w) => { const c = bare(w).charCodeAt(bare(w).length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? "은" : "는"; };   // 팍은 / 우는
   const rang = (w) => { const c = bare(w).charCodeAt(bare(w).length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? "이랑" : "랑"; };   // 벧이랑 / 우랑
   const SWAP = `<button id="swap" type="button">다른 말 받기</button>`;
   function notice(h, p, canSwap) {
@@ -549,17 +558,22 @@
     });
   }
   // the four sounds light up as they are heard: before every stage, and as 소리 테스트 from the first screen
+  const KEYS = { jump: "스페이스", right: "→", left: "←", action: "X" };
   function testScreen() {
-    const fresh = match && match.card ? match.card.slot : -1;
-    show(`<h2>${match ? "이번 판 말이에요" : "소리 테스트"}</h2><p>하나씩 외쳐 보세요. 맞는 칸에 불이 들어오면 성공!</p>
-      <div class="test">${SOUNDS.map((s, i) => `<div id="t-${s.key}"${i === fresh ? ' class="new"' : ""}><b${bare(s.key).length > 2 ? ' class="long"' : ""}>${s.key}</b><small>${s.act}</small><button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button></div>`).join("")}</div>
-      <p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
+    const next = match && course[match.stage], before = match && match.stage ? course[match.stage - 1] : null;      // before: the stage just played with these same words
+    const fresh = SOUNDS.map((s, i) => (before ? next.does[s.id] !== before.does[s.id] : !!match && !!match.card && match.card.slot === i)), changed = before ? SOUNDS.filter((_, i) => fresh[i]) : [];
+    show(`${before ? `<p class="small">${before.name} 끝! 지금까지 ${match.total(ME)}점</p>` : ""}
+      <h2>${before ? `다음은 ${next.name}!` : match ? "이번 판 말이에요" : "소리 테스트"}</h2>
+      ${before ? `<p>${next.tip}</p><p>말은 그대로예요.${changed.map((s) => ` '${s.key}'${topic(s.key)} 이제 <b>${next.does[s.id]}</b>!`).join("")}</p>` : `<p>하나씩 외쳐 보세요. 맞는 칸에 불이 들어오면 성공!</p>`}
+      <div class="test">${SOUNDS.map((s, i) => `<div id="t-${s.key}"${fresh[i] ? ' class="new"' : ""}><b${bare(s.key).length > 2 ? ' class="long"' : ""}>${s.key}</b><small>${next ? next.does[s.id] : s.act}</small>${keyboardOnly ? `<br><small>${KEYS[s.id]}</small>` : `<button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button>`}</div>`).join("")}</div>
+      ${keyboardOnly ? `<div class="row"><button class="go" id="b1" type="button">출발!</button>${HOME}</div>` : `<p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
       <div class="row"><button class="go" id="b1" type="button">${match ? "출발!" : "게임 시작"}</button></div>
       <details${match ? "" : " open"}><summary>소리가 이상할 때</summary>
         <div class="row"><button id="b5" type="button">실전 테스트 (20번)</button><button class="judge-btn" id="jb" type="button">판정: ${judgeName}</button>
         <button id="b3" type="button">내 소리 모두 들려주기</button><button id="b4" type="button">진단 녹음 저장</button>${match ? "" : `<button id="b2" type="button">처음부터 다시 따라하기</button>`}</div>
         <p class="small">소리 몇 번 내 본 뒤 진단 녹음 저장 → 그 파일을 Claude에게 첨부</p></details>
-      <div class="row">${HOME}</div>`);
+      <div class="row">${HOME}</div>`}`);
+    if (keyboardOnly) { $("b1").onclick = startStage; return; }
     card.querySelectorAll(".play").forEach((b) => (b.onclick = () => { const list = voices[b.dataset.k] || []; playVoice(list[Math.floor(Math.random() * list.length)]); }));
     $("b4").onclick = () => { if (!saveDiag()) $("tres").textContent = "마이크를 켠 뒤에 저장할 수 있어요."; };
     $("b3").onclick = () => playAll((k) => { card.querySelectorAll(".test div").forEach((d) => d.classList.toggle("hit", d.id === "t-" + k)); });
@@ -629,14 +643,16 @@
 
   // ---------- the stage ----------
   const cv = $("game"), cx = cv.getContext("2d");
-  const { H, GY, R, STAR_R } = Stage, LEVELS = Stage.LEVELS;
+  const { H, GY, R, STAR_R } = Stage;
   const ME = 0;                            // which blob this microphone steers (one player for now; the stage takes any number)
   const COLORS = ["#ff5d4f", "#4f9dff", "#ffb52e", "#a56bff"];
   const shouts = Shout.createShouts((text) => { cx.font = `100px ${Shout.LOOK.font}`; return cx.measureText(text).width / 100; });
-  let mode = "title", stage = null, parts = [], camX = 0, ending = false, flash = {}, view = { s: 1, w: 960, oy: 0 };
+  let mode = "title", stage = null, parts = [], ending = false, flash = {}, view = { s: 1, w: 960, h: 540, dpr: 1 };
+  const cam = { x: 0, y: 0 };              // the upper left corner of the screen, in stage units
   function newStage() {
-    stage = Stage.createStage(LEVELS[(match ? match.round : 0) % LEVELS.length], (match ? match.players : 1) + Friends.count, onFx);
-    parts = []; shouts.clear(); camX = 0; ending = false;
+    const level = course[match ? match.stage : 0];
+    stage = (level.kind === "ride" ? Ride : Stage).createStage(level, (match ? match.players : 1) + Friends.count, onFx);
+    parts = []; shouts.clear(); cam.x = cam.y = null; ending = false; resize();
   }
   function startStage() {
     hide(); newStage(); mode = "play"; $("hud").hidden = false; renderChips();
@@ -644,12 +660,13 @@
     cancelAnimationFrame(barTimer);
   }
   function renderChips() {
-    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.id}" data-k="${s.key}" title="내 '${s.key}' 들어보기"><b>${s.key || "?"}</b>${s.act}<small> ${s.rom ? "[" + s.rom + "]" : ""}</small></button>`).join("");
+    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.id}" data-k="${s.key}" title="내 '${s.key}' 들어보기"><b>${s.key || "?"}</b>${stage.level.does[s.id]}<small> ${s.rom ? "[" + s.rom + "]" : ""}</small></button>`).join("");
     $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => playVoice((voices[c.dataset.k] || [])[0])));
   }
   function hitChip(k) { const el = $("c-" + k); if (!el) return; el.classList.add("hit"); clearTimeout(flash[k]); flash[k] = setTimeout(() => el.classList.remove("hit"), 260); }
 
   function onFx(name, p, d) {              // what happened in the stage -> sounds and flying bits
+    if (LOOKS[stage.kind].fx(name, p, d, kit, stage)) return;
     if (name === "jump") { sfx.jump(d); puff(p.x, p.y + R, 5); }
     else if (name === "butt") sfx.bonk();
     else if (name === "huh") sfx.huh();
@@ -685,43 +702,47 @@
     const k = ev.key, loud = ev.shiftKey ? 1 : 0.45;
     if (k === "ArrowRight" || k === "ArrowLeft") { keys[k] = 1; act({ label: k === "ArrowRight" ? "right" : "left", loud }); }
     else if (k === " " || k === "ArrowUp") { ev.preventDefault(); act({ label: "jump", loud }); }
-    else if (k === "x" || k === "X") act({ label: "butt", loud });
+    else if (k === "x" || k === "X") act({ label: "action", loud });
   });
   addEventListener("keyup", (ev) => {
     if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) hush(ME); }
   });
 
   function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0", plank: false }); }
+  const wave = (x, y, reach, i) => parts.push({ x, y, vx: 0, vy: 0, reach, life: 0.4, color: COLORS[i % COLORS.length] });      // how far a shout is heard
   function planks(c, face) { for (let i = 0; i < 7; i++) parts.push({ x: c.x + 32, y: c.y + 32, vx: (Math.random() - 0.3) * 520 * face, vy: -200 - Math.random() * 420, r: 0, a: Math.random() * 6, va: (Math.random() - 0.5) * 18, life: 1.2, plank: true }); }
   function stepFx(dt) {
-    for (const p of parts) { p.life -= dt; p.vy += (p.plank ? Config.tune.gravity : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
+    for (const p of parts) { p.life -= dt; if (p.reach) continue; p.vy += (p.plank ? Config.tune.gravity : 300) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.plank) p.a += p.va * dt; }
     parts = parts.filter((p) => p.life > 0);
   }
   function step(dt) {
-    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); stepFx(dt);
+    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); LOOKS[stage.kind].trail(stage, dt, kit); stepFx(dt);
     if (stage.players.slice(0, match.players).every((p) => p.goalT) && !ending) {           // everybody is there: let the last hop be seen, then the points
       ending = true; const mine = stage;
-      setTimeout(() => { if (stage === mine && mode === "play") roundEnd(); }, 700);
+      setTimeout(() => { if (stage === mine && mode === "play") stageEnd(); }, stage.outro * 1000);
     }
   }
   // ---------- 점수 ----------
   const signed = (n) => (n < 0 ? "−" + -n : "+" + n);
   const FROM = { friend: "친구가 지은 말", list: "목록에서 나온 말" };
+  function stageEnd() {                    // more stages with the same words, or the points of the round
+    mode = "clear"; sfx.reveal();
+    match.finish(stage.results().slice(0, match.players));
+    if (match.stage) testScreen(); else roundEnd();
+  }
   function roundEnd() {
-    mode = "clear";
-    const r = match.finish(stage.results().slice(0, match.players)), me = r.results[ME], pt = me.points, n = match.rounds.length;
-    show(`<p class="small">${n}번째 판 끝 · 모두 ${match.count}판</p>${bigWord(pt.total + "점")}
-      <dl class="sheet"><dt>별 ${me.stars} / ${stage.stars.length}개</dt><dd>${signed(pt.star)}</dd><dt>골까지 ${me.sec.toFixed(1)}초</dt><dd>${signed(pt.fast)}</dd><dt>추락 ${me.falls}번</dt><dd>${pt.fall ? signed(pt.fall) : "0"}</dd></dl>
+    const r = match.rounds[match.rounds.length - 1], mine = r.stages.map((s) => s[ME]), n = match.rounds.length, sum = (k) => mine.reduce((s, x) => s + x[k], 0);
+    show(`<p class="small">${n}번째 판 끝 · 모두 ${match.count}판</p>${bigWord(match.points(r, ME) + "점")}
+      <dl class="sheet">${mine.map((me, i) => `<dt>${course[i].name}<br><small>별 ${me.stars}/${course[i].stars.length}개 ${signed(me.points.star)} · ${me.sec.toFixed(1)}초 ${signed(me.points.fast)} · 추락 ${me.falls}번 ${me.points.fall ? signed(me.points.fall) : "0"}</small></dt><dd>${me.points.total}</dd>`).join("")}</dl>
       <p>이번에 바뀐 말: ${ACTIONS[r.slot].act} <b>'${r.word}'</b> · ${FROM[r.from]}</p>
-      ${keyboardOnly ? "" : `<p class="small">${me.heard}번 외쳤고, 그중 ${me.unknown}번은 게임이 못 알아들었어요.</p>`}
+      ${keyboardOnly ? "" : `<p class="small">${sum("heard")}번 외쳤고, 그중 ${sum("unknown")}번은 게임이 못 알아들었어요.</p>`}
       ${n > 1 ? `<p class="small">지금까지 ${match.total(ME)}점</p>` : ""}
       <div class="row"><button class="go" id="b1" type="button">${match.over ? "최종 점수 보기" : "다음 판"}</button>${HOME}</div>`);
-    sfx.reveal();
     $("b1").onclick = () => (match.over ? matchEnd() : playRound());
   }
   function matchEnd() {
     show(`<h2>게임 끝!</h2>${bigWord(match.total(ME) + "점")}
-      <dl class="sheet">${match.rounds.map((r, i) => `<dt>${i + 1}판 · ${ACTIONS[r.slot].act} '${r.word}' <small>${FROM[r.from]}</small></dt><dd>${r.results[ME].points.total}</dd>`).join("")}</dl>
+      <dl class="sheet">${match.rounds.map((r, i) => `<dt>${i + 1}판 · ${ACTIONS[r.slot].act} '${r.word}' <small>${FROM[r.from]}</small></dt><dd>${match.points(r, ME)}</dd>`).join("")}</dl>
       <div class="row"><button class="go" id="b1" type="button">한 게임 더</button>${HOME}</div>`);
     sfx.win();
     $("b1").onclick = playMatch;
@@ -754,26 +775,30 @@
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
-    const s = Math.min(cv.height / H, cv.width / 480);   // a phone held upright still sees 480 units of the stage
-    view = { s, w: cv.width / s, oy: cv.height / s - H, dpr };
+    const f = LOOKS[stage.kind].frame, s = Math.min(cv.height / f.h, cv.width / f.w);
+    view = { s, w: cv.width / s, h: cv.height / s, dpr };
   }
-  addEventListener("resize", resize); resize();
-  // the board of a sign: what it says with this player's words, and where it stands
+  addEventListener("resize", resize);
+  // the words of a sign with this player's own words in it, and the board it is written on
+  const say = (raw) => raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
   function signBoard([x, raw]) {
-    const text = raw.replace(/\{(\w+)\}/g, (_, id) => { const s = SOUNDS.find((y) => y.id === id); return s && s.key ? bare(s.key) : s ? s.act : id; });
+    const text = say(raw);
     cx.font = "22px Jua, sans-serif"; const w = cx.measureText(text).width + 26;
     return { text, x: x - w / 2, y: GY - 118, w, h: 48 };
   }
   function stepShouts(dt) {
     if (mode !== "play") shouts.hush();
     if (!shouts.list.length) return;
-    const top = $("hud").getBoundingClientRect().bottom * view.dpr / view.s - view.oy, L = stage.level, walls = [...L.ground.map(([a, b]) => ({ x: a, y: GY, w: b - a, h: 300 })), ...L.blocks.map(([a, b, h]) => ({ x: a, y: GY - h, w: b - a, h })), ...stage.crates.filter((c) => !c.broken), ...L.signs.map(signBoard)];
-    shouts.step(dt, stage.players, { x0: camX + 8, x1: camX + view.w - 8, y0: top + 6, y1: H - 6 }, walls);
+    const top = $("hud").getBoundingClientRect().bottom * view.dpr / view.s + cam.y;
+    shouts.step(dt, stage.players, { x0: cam.x + 8, x1: cam.x + view.w - 8, y0: top + 6, y1: cam.y + view.h - 6 }, LOOKS[stage.kind].walls(stage));
+  }
+  function runWalls() {
+    const L = stage.level; return [...L.ground.map(([a, b]) => ({ x: a, y: GY, w: b - a, h: 300 })), ...L.blocks.map(([a, b, h]) => ({ x: a, y: GY - h, w: b - a, h })), ...stage.crates.filter((c) => !c.broken), ...L.signs.map(signBoard)];
   }
   function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect ? cx.roundRect(x, y, w, h, r) : cx.rect(x, y, w, h); }
   function drawBg(t) {
-    const top = -view.oy;
-    cx.fillStyle = "#9fe0ff"; cx.fillRect(camX, top, view.w, view.oy + H);
+    const top = cam.y, camX = cam.x;
+    cx.fillStyle = "#9fe0ff"; cx.fillRect(camX, top, view.w, view.h);
     cx.fillStyle = "#c6edff"; cx.fillRect(camX, GY - 210, view.w, 80);
     const span = 420 * 8;                               // clouds, slow
     for (let i = 0; i < 8; i++) {
@@ -853,20 +878,34 @@
   function drawFx() {
     for (const p of parts) {
       cx.globalAlpha = Math.min(1, p.life * 2);
-      if (p.plank) { cx.save(); cx.translate(p.x, p.y); cx.rotate(p.a); cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(-16, -5, 32, 10); cx.strokeRect(-16, -5, 32, 10); cx.restore(); }
+      if (p.reach) { cx.beginPath(); cx.arc(p.x, p.y, p.reach * (1 - (p.life / 0.4) ** 3), 0, 7); cx.strokeStyle = INK; cx.lineWidth = 13; cx.stroke(); cx.strokeStyle = p.color; cx.lineWidth = 7; cx.stroke(); }
+      else if (p.plank) { cx.save(); cx.translate(p.x, p.y); cx.rotate(p.a); cx.fillStyle = "#e8a75a"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.fillRect(-16, -5, 32, 10); cx.strokeRect(-16, -5, 32, 10); cx.restore(); }
       else { cx.fillStyle = p.color; cx.strokeStyle = INK; cx.lineWidth = 2; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); cx.stroke(); }
     }
     cx.globalAlpha = 1;
   }
+  // one look per kind of stage: how much of it fits the screen (frame), where the camera goes, what is drawn under and over the shouted words,
+  // what a shouted word keeps off (walls), and its own sounds and flying bits (fx answers false for what is the same everywhere)
+  const kit = { rr, blob: drawBlob, star: (x, y) => drawStar(x, y, STAR_R), say, sfx, puff, wave, calm };
+  const LOOKS = {
+    run: {
+      frame: { h: H, w: 480 },                                 // a phone held upright still sees 480 units of the stage
+      camera(stage, view, cam, dt) { const x = stage.players[ME].x - view.w * 0.36; cam.x = cam.x === null ? x : cam.x + (x - cam.x) * Math.min(1, dt * 5); cam.y = H - view.h; },
+      under: (cx, stage, view, cam, kit, t) => drawBg(t),
+      over(cx, stage, view, cam, kit, t) { drawWorld(t); for (const p of stage.players) drawBlob(p, t); },
+      walls: runWalls, fx: () => false, trail() {},
+    },
+    ride: RideDraw,
+  };
   let last = performance.now();
   function loop(now) {
     const dt = Math.min(0.033, (now - last) / 1000); last = now;
     if (mode === "play") step(dt);
-    const lead = stage.players[ME], target = lead.x - view.w * 0.36; camX += (target - camX) * Math.min(1, dt * 5);
-    cx.setTransform(view.s, 0, 0, view.s, -camX * view.s, view.oy * view.s);
+    const lead = stage.players[ME], look = LOOKS[stage.kind], t = now / 1000; look.camera(stage, view, cam, dt);
+    cx.setTransform(view.s, 0, 0, view.s, -cam.x * view.s, -cam.y * view.s);
     stepShouts(dt);
-    drawBg(now / 1000); Shout.draw(cx, shouts.list, (i) => COLORS[i % COLORS.length], now / 1000, calm);     // behind everything the game is played with: a word never hides a blob, a star or an edge
-    drawWorld(now / 1000); for (const p of stage.players) drawBlob(p, now / 1000); drawFx();
+    look.under(cx, stage, view, cam, kit, t); Shout.draw(cx, shouts.list, (i) => COLORS[i % COLORS.length], t, calm);     // behind everything the game is played with: a word never hides a blob, a star or an edge
+    look.over(cx, stage, view, cam, kit, t); drawFx();
     if (mode === "play") {
       $("lvl").style.width = pct(lastDb) + "%"; $("thr").style.left = pct(onLevel()) + "%";
       $("stat").textContent = `${match.round + 1}/${match.count}판 · 별 ${lead.stars} · 추락 ${lead.falls} · ${stage.t.toFixed(1)}초${keyboardOnly ? " · 키보드" : ""}`;

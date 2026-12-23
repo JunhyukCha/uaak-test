@@ -15,6 +15,16 @@
     slide: { value: 0.4, min: 0, max: 0.95, step: 0.05, label: "멈춘 뒤 미끄러짐" },                             // the part of the speed left one second after the sound stops
     butt_speed: { value: 640, min: 200, max: 1200, step: 20, label: "박치기 속도" },
     respawn: { value: 0.8, min: 0.1, max: 3, step: 0.1, label: "떨어진 뒤 다시 나오는 시간 (초)" },
+    // 욕조 타기 (ride.js); how high and far it hops comes from the jump heights and the gravity above
+    ride_slow: { value: 210, min: 60, max: 600, step: 10, label: "욕조 속도 (출발할 때)" },                     // units a second; the road is 240 to 300 wide
+    ride_fast: { value: 300, min: 60, max: 800, step: 10, label: "욕조 속도 (골 앞에서)" },
+    ride_turn_small: { value: 30, min: 5, max: 70, step: 1, label: "욕조가 꺾이는 각도 (작게 외칠 때)" },
+    ride_turn_big: { value: 55, min: 10, max: 80, step: 1, label: "욕조가 꺾이는 각도 (크게 외칠 때)" },
+    ride_grip: { value: 7, min: 1, max: 20, step: 0.5, label: "욕조가 꺾이는 빠르기" },
+    ride_back: { value: 6, min: 1, max: 20, step: 0.5, label: "욕조가 다시 똑바로 서는 빠르기" },
+    ride_help: { value: 1, min: 0, max: 1, step: 0.1, label: "굽은 길 도움 (0이면 없음)" },
+    ride_shoo_small: { value: 200, min: 60, max: 800, step: 10, label: "오리가 놀라는 거리 (작게 외칠 때)" },
+    ride_shoo_big: { value: 440, min: 60, max: 1000, step: 10, label: "오리가 놀라는 거리 (크게 외칠 때)" },
     // the shouted words (shout.js): letter height in stage units, and how much of the screen they may take
     shout_small: { value: 30, min: 14, max: 80, step: 1, label: "외친 말 크기 (작게 외칠 때)" },
     shout_big: { value: 84, min: 20, max: 200, step: 1, label: "외친 말 크기 (크게 외칠 때)" },
