@@ -20,6 +20,8 @@ pip install scikit-learn onnxruntime soundfile pyarrow scipy numba
 
 그다음 `python3 eval/prep_test_data.py` → `sc_test.npz`, `esc_sel.npz`.
 
+parquet 대신 원본 압축 파일로도 됨: `eval/prep_raw.py` 맨 위에 적힌 세 파일을 `data/raw/`에 받고 실행. 숫자를 고를 때 쓰는 다른 73명(`sc_dev.npz`, `AudioMNIST2`)도 같이 만듦. 이렇게 만든 83명 시험은 79% / 13% / 3%로, `CLAUDE.md`의 점수(80% / 15% / 3%)와 거의 같음.
+
 ## 따라하기 판정(`lib/follow.json`) 다시 학습하기
 
 ```
@@ -43,6 +45,17 @@ python3 score_follow.py "te_*.json"
 ```
 
 기준값 바꿔 보기: `SET=fOk=0.2,fSure=0.6 MODEL=... node dump.js ...`
+
+## 스테이지를 목소리로 달려 보기 (`eval/play_sim.js`)
+
+가짜 플레이어가 화면을 보고 외칠 말을 정하고, 그 말은 실제 사람 녹음으로 나감. 진짜 엔진이 듣고 진짜 스테이지가 움직임. 사이사이 친구 말과 잡음이 섞임. 브라우저 없이 돌아감. 상황에 맞는 말의 기준을 낮추는 것(`voice.js`의 `lean`)처럼 게임과 소리가 얽힌 것을 잴 때 씀.
+
+```
+cd /home/claude/eval && for p in 0 1 2 3; do python3 play_people.py test $p 4 & done; wait      # 한 번만. dev도 같은 방법으로
+CAP=60 node play_sim.js test lean=0 ""      # 끈 것과 지금 것을 차례로. 하나에 2분쯤
+```
+
+숫자는 `dev`(73명)로 고르고, 마지막에 `test`(83명)로 한 번만 확인하기. 사람마다 똑같이 한 표. 가짜 플레이어의 습관은 만든 것이라 **절댓값보다 앞뒤 차이**를 보기. 조용한 방과 시끄러운 방(개 짖는 소리, 아기 울음이 계속 나는 방도 있음)을 나눠서 보여 줌.
 
 ## 브라우저 시험 (`browser/`)
 

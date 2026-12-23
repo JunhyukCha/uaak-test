@@ -23,6 +23,7 @@
     checkpoints: [0, 2820, 3440, 4330, 6230, 7170, 8630, 9720, 12080, 12760],
   }];
   const ROW = 72, LIP = 14, HANG = 0.09;           // between two rows of ducks; how far the middle of the tub may be over an edge, and for how many seconds, before it falls
+  const SEE = 1.1, BEND = 0.6;                     // fits(): seconds ahead in which a gap or ducks already ask for their word, and how far ahead the road is looked at for turning
   const POND = 240, POOL = 130;                    // from the goal to the middle of the hot spring at the end, and its size
   const TUB = [null, { w: 88, l: 116, seats: [[0, 6]] }, { w: 88, l: 160, seats: [[0, -24], [0, 36]] }, { w: 138, l: 150, seats: [[0, -26], [-30, 34], [30, 34]] }, { w: 138, l: 154, seats: [[-30, -24], [30, -24], [-30, 36], [30, 36]] }];     // by how many sit in it
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => a + (b - a) * k, soon = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -124,8 +125,18 @@
       for (const p of players) { p.squash += (0 - p.squash) * Math.min(1, dt * 10); p.wob = Math.max(0, p.wob - dt * 1.6); if (p.mouthT > 0) { p.mouthT -= dt; if (p.mouthT <= 0) p.mouth = "smile"; } }
       sit();
     }
+    // What this piece of road asks for, from 0 (nothing here does) to 1 (now is the time), as in stage.js. It is the same for everybody in the tub, except that a sound that is steering now may go on.
+    function fits(i) {
+      const out = { jump: 0, right: 0, left: 0, action: 0 }; if (!car.go || car.dead > 0 || car.last) return out;
+      const v = Math.max(car.v, 60), at = car.d + v * BEND, off = (road.mid(at) - car.x - Math.sin(car.a) * v * BEND / 2) / (road.width(at) / 2);
+      if (level.gaps.some(([a]) => a > car.d - LIP && a - car.d < v * SEE)) out.jump = 1;
+      if (ducks.some((k) => !k.up && k.d > car.d && k.d - car.d < v * SEE + tune.ride_shoo_small / 2)) out.action = 1;
+      out[off > 0 ? "right" : "left"] = clamp((Math.abs(off) - 0.1) / 0.4, 0, 1);
+      const way = players[i].walk > 0 ? "right" : "left"; if (players[i].walk) out[way] = Math.max(out[way], 0.3);
+      return out;
+    }
     sit();
-    return { kind: "ride", outro: 1.7, level, road, tub, car, players, ducks, stars, command, onset, hold, release, step,       // outro: seconds from the goal to the points
+    return { kind: "ride", outro: 1.7, level, road, tub, car, players, ducks, stars, command, onset, hold, release, step, fits,       // outro: seconds from the goal to the points
       get t() { return t; },
       get done() { return players.every((p) => p.goalT > 0); },
       results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown, fast: level.fast })) };

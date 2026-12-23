@@ -1,5 +1,5 @@
 // The rules without a browser: words, rounds and points, the stage with one and two players.   node tools/test/rules_test.js
-const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), Ride = require("../../ride.js"), Shout = require("../../shout.js"), { CONFIG } = require("../../config.js");
+const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), Ride = require("../../ride.js"), Shout = require("../../shout.js"), V = require("../../voice.js"), { CONFIG } = require("../../config.js");
 const test = (name, f) => { f(); console.log("ok  " + name); };
 
 test("a new word is always easy to tell from the other three, and never one used before", () => {
@@ -127,6 +127,49 @@ Ride.LEVELS.forEach((level, n) => {
     const at = (dt) => { const st = Ride.createStage(level, 1); st.command(0, "jump", 0.5); for (let f = 0; f < Math.round(3 / dt); f++) st.step(dt); return st.car.d; }; assert(Math.abs(at(1 / 20) - at(1 / 120)) < 12, `${at(1 / 20)} ${at(1 / 120)}`);
   });
 });
+// what a place asks for (stage.fits) and how far the voice engine leans toward it
+const KEYS = ["jump", "right", "left", "action"], top = (f) => KEYS.filter((k) => f[k] === Math.max(...KEYS.map((x) => f[x]))).join();
+test("달리기 asks for the word that helps there: jump at a gap or a step, action at the crates, right on open ground, nothing after a fall or the goal", () => {
+  const st = S.createStage(S.LEVELS[0], 2), [p, q] = st.players, at = (x, vx = 0, more = {}) => { Object.assign(p, { x, vx, face: 1, walk: 0, dead: 0, goalT: 0 }, more); return st.fits(0); };
+  st.stars.forEach((s) => (s.by = 1));                      // the stars would ask for a jump too
+  assert.strictEqual(top(at(300, 300, { walk: 1 })), "right"); assert.strictEqual(at(300).jump, 0); assert.strictEqual(at(300).action, 0);
+  for (const [x, vx] of [[840, 0], [600, 300], [1720, 0], [2300, 0]]) assert.strictEqual(top(at(x, vx)), "jump", `x ${x}`);
+  for (const x of [1350, 1400, 1470]) assert.strictEqual(top(at(x)), "action", `x ${x}`); st.crates.forEach((c) => (c.broken = true)); assert.strictEqual(at(1400).action, 0);
+  st.stars[1].by = -1; assert.strictEqual(at(440).jump, 0.5); assert(at(700).left > 0);         // a high star ahead, and one left behind
+  for (const more of [{ dead: 0.5 }, { goalT: 12 }]) assert.deepStrictEqual(at(840, 0, more), { jump: 0, right: 0, left: 0, action: 0 });
+  Object.assign(q, { x: 300 }); at(840); assert.strictEqual(top(st.fits(1)), "right");          // each blob has its own place
+});
+test("욕조 타기 asks for the word that helps there: hop at a gap, action at the ducks, the side the road bends to, nothing before it rolls", () => {
+  const L = Ride.LEVELS[0], st = Ride.createStage(L, 2), at = (d, off = 0) => { Object.assign(st.car, { d, x: st.road.mid(d) + off, v: 240, a: 0, go: true }); return st.fits(0); };
+  assert.deepStrictEqual(st.fits(0), { jump: 0, right: 0, left: 0, action: 0 });
+  for (const [a] of L.gaps) assert.strictEqual(at(a - 200).jump, 1, `gap ${a}`); assert.strictEqual(at(300).jump, 0);
+  for (const [d] of L.ducks) assert.strictEqual(at(d - 250).action, 1, `ducks ${d}`); st.ducks.forEach((k) => (k.up = 1)); assert.strictEqual(at(L.ducks[0][0] - 250).action, 0);
+  assert.strictEqual(top(at(1000)), "right"); assert.strictEqual(top(at(2200)), "left"); assert.strictEqual(top(at(300, 100)), "left"); assert.strictEqual(top(at(300, -100)), "right"); assert.deepStrictEqual(st.fits(0), st.fits(1));
+});
+test("every stage that says what fits asks for most of what a good player shouts there, and looking changes nothing", () => {
+  const shouts = (st) => { let n = 0, ok = 0; const cmd = st.command; st.command = (i, id, loud) => { const was = JSON.stringify([st.players, st.stars]), f = st.fits(i); assert.strictEqual(JSON.stringify([st.players, st.stars]), was); if (KEYS.some((k) => f[k])) { n++; if (f[id] >= 0.5) ok++; } cmd(i, id, loud); }; return () => ok / n; };
+  for (const L of S.LEVELS) { const st = S.createStage(L, 1), part = shouts(st); for (let f = 0; f < 60 * 90 && !st.done; f++) { run(st, 0); st.step(1 / 60); } assert(st.done && part() > 0.9, `${L.name}: ${part()}`); }
+  for (const L of Ride.LEVELS) { const st = Ride.createStage(L, 1), part = shouts(st), go = rider(st, 0, { lag: 0.2 }); st.command(0, "jump", 0); for (let f = 0; f < 60 * 150 && !st.done; f++) { go(1 / 60); st.step(1 / 60); } assert(st.done && part() > 0.8, `${L.name}: ${part()}`); }
+});
+// the judge with made-up probabilities for the four sounds instead of a recording
+const judge = async (p, fits) => {
+  const logit = (v) => Math.log(v / (1 - v)), bank = V.createFollowBank(["right", "left"], { base: 0, trees: [{ f: [0, 0, 0, 0, 0, 0, 0], th: [1.5, 0.5, 2.5, 0, 0, 0, 0], l: [1, 3, 5, 0, 0, 0, 0], r: [2, 4, 6, 0, 0, 0, 0], nl: [0, 0, 0, 0, 0, 0, 0], leaf: [0, 0, 0, 1, 1, 1, 1], v: [0, 0, 0, ...KEYS.map((k) => logit(p[k] || 0.01))] }] });
+  bank.features = () => KEYS.map((l, k) => ({ l, x: [k] })); if (fits) bank.fits = () => ({ jump: 0, right: 0, left: 0, action: 0, ...fits }); return bank.judge({}, 200);
+};
+const later = [];
+const testLater = (name, f) => later.push(async () => { await f(); console.log("ok  " + name); });
+testLater("an unclear word counts when it is the one that fits, and only then", async () => {
+  const unclear = { jump: 0.2, action: 0.05 }, r = await judge(unclear, { jump: 1 }); assert(r.ok && r.l === "jump" && r.lean > 0);
+  for (const f of [null, {}, { action: 1 }, { jump: 0.6, right: 0.6, left: 0.6, action: 0.6 }]) assert.strictEqual((await judge(unclear, f)).ok, false, JSON.stringify(f));
+});
+testLater("leaning has a limit: a sound that is hardly like the word stays out, a clear word counts wherever it is said", async () => {
+  assert.strictEqual((await judge({ jump: 0.1 }, { jump: 1 })).ok, false);
+  const r = await judge({ right: 0.75, jump: 0.1 }, { jump: 1 }); assert(r.ok && r.l === "right");
+});
+testLater("between two words that sound alike, the one that fits wins; without a game the judge says what it always said", async () => {
+  const both = { jump: 0.4, action: 0.42 }; assert.strictEqual((await judge(both)).ok, false); let r = await judge(both, { jump: 1 }); assert(r.ok && r.l === "jump"); r = await judge(both, { action: 1 }); assert(r.ok && r.l === "action");
+  r = await judge({ jump: 0.6 }); assert(Math.abs(r.p - 0.6) < 1e-9 && r.lean === 0); r = await judge({ jump: 0.6 }, {}); assert(Math.abs(r.p - 0.6) < 1e-9 && r.lean === 0);
+});
 // 외친 말, with letters as wide as they are high
 const area = { x0: 0, x1: 960, y0: 60, y1: 534 }, blob = (x, y = S.GY - S.R) => ({ x, y, face: 1 }), wide = (t) => [...t].length;
 const words = (say, players, sec = 0.3, walls = []) => { const sh = Shout.createShouts(wide); say(sh); for (let f = 0; f < sec * 60; f++) sh.step(1 / 60, players, area, walls); return sh; };
@@ -161,3 +204,4 @@ test("a jump right up to the buttons at the top: the blob never stands in front 
     assert(worst < 0.03, `${text} at ${loud}, top ${top}: ${Math.round(worst * 100)}% of the word is behind the blob`);
   }
 });
+(async () => { for (const f of later) await f(); })().catch((e) => { console.error(e); process.exit(1); });

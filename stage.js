@@ -18,6 +18,7 @@
     checkpoints: [60, 1060, 2020],
   }];
   const STAR_R = 20;
+  const SEE = 1.1;                               // fits(): seconds ahead in which a gap or a crate already asks for its word
   const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
   function createStage(level, count = 1, fx = () => {}) {
@@ -103,7 +104,19 @@
         if (p.x > level.goal && !p.goalT) { p.goalT = t; fx("goal", p); }
       }
     }
-    return { kind: "run", outro: 0.7, level, players, crates, stars, command, onset, hold, release, step,
+    // What the place this blob is in asks for, from 0 (nothing here does) to 1 (now is the time). The voice engine takes an unclear sound for the word that fits; nothing in the stage changes by it.
+    function fits(i) {
+      const p = players[i], out = { jump: 0, right: 0, left: 0, action: 0 }; if (p.dead > 0 || p.goalT) return out;
+      const dir = p.walk || p.face, ahead = (x, near) => (x - p.x) * dir > -R && (x - p.x) * dir < near + Math.abs(p.vx) * SEE;
+      const edge = level.ground.some(([a, b]) => ahead(dir > 0 ? b : a, 70)), wall = level.blocks.some(([a, b, h]) => p.y + R > GY - h + 1 && ahead(dir > 0 ? a : b, 100));
+      const crate = crates.some((c) => !c.broken && p.y + R > c.y && ahead(dir > 0 ? c.x : c.x + c.w, 160)), high = stars.some((s) => s.by < 0 && p.y - s.y > R + STAR_R && ahead(s.x, 70));
+      out.jump = edge || wall ? 1 : crate || high ? 0.5 : 0;
+      out.action = crate ? 1 : 0;
+      out.right = edge ? 0.3 : 0.6;                                                      // the way to the goal; right at the edge, walking on is not what is needed
+      out.left = p.walk < 0 ? 0.6 : edge || wall || stars.some((s) => s.by < 0 && p.x - s.x > R && p.x - s.x < 500) ? 0.3 : 0;      // back for a run-up or for a star left behind
+      return out;
+    }
+    return { kind: "run", outro: 0.7, level, players, crates, stars, command, onset, hold, release, step, fits,
       get t() { return t; },
       get done() { return players.every((p) => p.goalT > 0); },
       results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown, fast: level.fast })) };
