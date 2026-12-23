@@ -34,6 +34,7 @@ node /home/claude/bbet/tools/qbe/follow/dump_learn.js dev && node /home/claude/b
 python3 /home/claude/bbet/tools/qbe/follow/train_learn.py follow_new.json                      # 1분. dev 점수도 보여 줌
 ```
 
+- 무엇을 배울지는 지금 들어 있는 모델이 정하므로, 모델이 바뀌면 특징도 조금 달라짐. 지금 모델은 바로 전 모델로 뽑은 특징으로 학습함(`git show 57a0627:lib/follow.json > old.json`, `MODEL=old.json node … dump_learn.js`).
 - 배운 예시가 많을수록 **틀린 소리도** 가장 가까운 예시와 가까워짐. 그래서 예시 개수를 특징으로 같이 줌. 이것 없이 예시만 늘리면 친구 말에 반응이 13% → 23%로 늘어남.
 - "예시와 비슷할수록 더 믿기"를 규칙으로 걸어 둠(`BETTER`). 없을 때는 배운 소리와 거의 똑같은 소리를 오히려 의심해서, 늘 똑같이 말하는 사람이 달리기에서 막혔음.
 - 다 돌린 뒤에는 아래 83명 점수, `eval/play_sim.js`, 목소리로 하는 `browser/match_test.js`를 모두 보기. 위의 문제는 `match_test.js`에서만 보였음.

@@ -1,11 +1,11 @@
 // Runs the real engine over the sessions of gen_learn.py and writes down every judge call twice: as the judge sees it with the 3 follow-along takes only, and with 1-5 takes per word learned from the play stream as well.
 //   node dump_learn.js <train|dev>   -> <train|dev>.<0-3>.f32 (per sound and word: 28 features, the same 28 with learned takes, learned takes of this word, of the others) + .json (what it was)
-// Takes are learned as in the game, mistakes included. A sound never meets a learned take that was made from the very same recording.
+// Takes are learned as in the game, mistakes included, by the judge in lib/follow.json (MODEL=<file>: by another one). A sound never meets a learned take that was made from the very same recording.
 const fs = require("fs"), path = require("path"), { fork } = require("child_process"), E = "/home/claude/eval", REPO = path.join(__dirname, "../../.."), SR = 16000;
 const rand = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 async function worker([set, part, parts]) {
   const V = require(REPO + "/voice.js"), ort = require(E + "/node_modules/onnxruntime-web"); ort.env.wasm.numThreads = 1;
-  const model = JSON.parse(fs.readFileSync(REPO + "/lib/follow.json")), vad = await V.loadVad(ort, fs.readFileSync(REPO + "/lib/silero_vad_v5.onnx")), embed = await V.loadEmbed(ort, fs.readFileSync(REPO + "/lib/fingerprint.onnx"));
+  const model = JSON.parse(fs.readFileSync(process.env.MODEL || REPO + "/lib/follow.json")), vad = await V.loadVad(ort, fs.readFileSync(REPO + "/lib/silero_vad_v5.onnx")), embed = await V.loadEmbed(ort, fs.readFileSync(REPO + "/lib/fingerprint.onnx"));
   const dir = `${E}/learn_${set}`, files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort(), num = [], info = []; let good = 0, bad = 0;
   Object.assign(V.P, { learn: 1, learnMax: 8, traceAll: true });
   for (const [n, file] of files.entries()) {
