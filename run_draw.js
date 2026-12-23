@@ -32,14 +32,14 @@
   function turned(cx, n, x, y, a, w = 1, h = w) { cx.save(); cx.translate(x, y); cx.rotate(a); thing(cx, n, 0, 0, w, h); cx.restore(); }
 
   // ---------- the ground ----------
-  // One long island is put together from the painted ones: they go over into each other where the picture hides it. Returns the joins that come closest to this length.
+  // One long island is put together from the painted ones: they go over into each other where the picture hides it. Returns the joins that show the least and come closest to this length.
   function joinsFor(L) {
     const first = []; let at = null, done = 0;
-    while (L - done > 2400) {                 // very long: nearly whole islands first
-      const next = G.joins.filter((j) => !at || (j[0] === at[2] && j[1] > at[3] + 90)).reduce((a, b) => (b[1] > a[1] ? b : a)); done += next[1] - (at ? at[3] : 0); first.push(next); at = next;
+    while (L - done > 2400) {                 // very long: big pieces first, from the left half of one island to the right half of the next
+      const next = G.joins.filter((j) => j[1] > 500 && j[3] < 400 && (!at || j[0] === at[2])).reduce((a, b) => (b[5] < a[5] ? b : a)); done += next[1] - (at ? at[3] : 0); first.push(next); at = next;
     }
     let best = [], least = Infinity; const rest = L - done, from = at ? at[3] : 0, follows = (a, b) => !a || (b[0] === a[2] && b[1] > a[3] + 90);
-    const rate = (len, list) => { const c = Math.abs(len / rest - 1) + list.length * 0.004; if (c < least) { least = c; best = list; } };
+    const rate = (len, list) => { const c = Math.abs(len / rest - 1) + list.reduce((sum, j) => sum + 0.004 + (j[5] - 11) * 0.002, 0); if (c < least) { least = c; best = list; } };
     if (at) rate(G.wide[at[2]] - from, []); else rate(G.wide[0], []);
     for (const a of G.joins) if (follows(at, a)) { const x = a[1] - from; rate(x + G.wide[a[2]] - a[3], [a]); for (const b of G.joins) if (follows(a, b)) rate(x + b[1] - a[3] + G.wide[b[2]] - b[3], [a, b]); }
     return first.concat(best);
