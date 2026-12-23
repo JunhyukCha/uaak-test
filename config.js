@@ -1,6 +1,6 @@
 // Every number that decides how the game feels, in one place: { value, min, max, step, label }. min/max/step are for the sliders of tune.js.
 // The stage reads them live through tune.<name>, so a number changed in the middle of a stage works at once.
-// Not in here: anything about hearing the voice. That is settled in the follow-along and never changes in a game.
+// Not in here: anything about hearing the voice. That is P in voice.js.
 // The format is from Claude Code Game Studios (MIT, licenses/claude-code-game-studios-MIT.txt). Also runs in node (tools/test/).
 (function (root) {
   "use strict";
