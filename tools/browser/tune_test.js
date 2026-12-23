@@ -9,7 +9,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const b = await chromium.launch(), url = `http://localhost:${srv.address().port}/`, errs = [];
   const open = async (viewport, q = "") => { const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
     await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0"); return pg; };          // the sound models are not needed here
-  const play = async (pg) => { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" || document.querySelector("#b1")); if (await pg.evaluate(() => __uaak.mode) !== "play") await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground); };
+  const play = async (pg) => { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground); };
   const jump = (pg) => pg.evaluate(() => new Promise((ok) => { const P = __uaak.P, y0 = P.y; let top = 0, left = false;       // how high the loudest jump gets
     dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey: true }));
     const t = setInterval(() => { top = Math.max(top, y0 - P.y); if (!P.ground) left = true; else if (left) { clearInterval(t); ok(top); } }, 4); }));

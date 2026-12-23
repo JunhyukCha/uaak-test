@@ -21,8 +21,19 @@
       if (now.action && job.includes("action") && f.wait <= 0) { say("action", any(0.4, 1)); f.wait = 0.8; }
     }
   }
+  // the small games: each plays by the pilot of the game, a little late and not too exactly. Where everybody steers the same thing, one minds the right, one the left, one 액션; 점프 is left to the player.
+  const PART = { 1: [["action"]], 2: [["right", "left"], ["action"]], 3: [["right"], ["left"], ["action"]] };
+  function mini(stage, dt, { shout, hold, hush }) {
+    if (!stage.go) return;
+    for (const f of crowd) {
+      if (f.on !== stage) { f.on = stage; const word = (id) => f.words[Words.ACTIONS.findIndex((a) => a.id === id)];
+        f.play = Mini.createRider(stage, stage.players.length - count + f.k, { shout: (i, id, loud) => shout(i, id, loud, word(id)), hold, hush }, { lag: any(0.3, 0.45), sloppy: 0.2, only: stage.level.share ? PART[count][f.k] : null }); }
+      f.play(dt);
+    }
+  }
   function step(stage, me, dt, { shout, hold, hush }) {
     if (stage.kind === "ride") return ride(stage, dt, { shout, hold, hush });
+    if (stage.kind === "mini") return mini(stage, dt, { shout, hold, hush });
     const lead = stage.players[me], L = stage.level;
     for (const f of crowd) {
       const i = stage.players.length - count + f.k, p = stage.players[i];

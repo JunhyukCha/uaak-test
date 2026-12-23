@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const b = await chromium.launch(), url = `http://localhost:${srv.address().port}/`, errs = [];
   const open = async (viewport, q = "") => { const pg = await (await b.newContext({ viewport })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
     await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0");             // the sound models are not needed here
-    await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground); return pg; };
+    await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground); return pg; };
   const words = (pg) => pg.evaluate(() => __uaak.shouts.list.map((w) => ({ i: w.i, held: w.held, size: w.size, w: w.w, over: w.over })));
 
   // one player

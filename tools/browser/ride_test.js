@@ -11,8 +11,8 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const open = async (viewport, q = "", only = false) => {
     const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
     await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0");             // the sound models are not needed here
-    if (only) { while (!/욕조/.test(await pg.innerText("#pick"))) await pg.click("#pick"); }
-    await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground);
+    if (only) { await pg.click("#freekeys"); await pg.click('.games button:has-text("욕조 타기")'); } else { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); }
+    await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground);
     await pg.evaluate(async () => {                       // from here on time only passes in go(); keys come from a careful rider (Ride.pilot)
       let now = performance.now(), queue = []; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100));
       window.go = (n, dt = 1000 / 60) => { while (n--) { now += dt; const q = queue; queue = []; q.forEach((f) => f(now)); } };
@@ -41,7 +41,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     await pg.evaluate(() => go(60)); if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, "ride_goal.png") });
     await pg.waitForSelector(".sheet"); const [sum, a, c] = await pg.evaluate(() => [document.querySelector("#big, .big").textContent, ...[...document.querySelectorAll(".sheet dd")].map((e) => +e.textContent)]);
     assert.strictEqual(sum, `${a + c}점`); assert(a >= 90 && c >= 50 + at.stars * 10 - 5, `${a} ${c}`); if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, "ride_points.png") });
-    await pg.click("#b1"); assert.match(await text(pg, "#card"), /2번째 판.*말이 바뀌어요/); await pg.click("#home"); await pg.waitForSelector("#pick");
+    await pg.click("#b1"); assert.match(await text(pg, "#card"), /2번째 판.*말이 바뀌어요/); await pg.click("#home"); await pg.waitForSelector("#free");
     await pg.close(); return `달리기 ${a} + 욕조 ${c}, ${at.sec.toFixed(1)} s, ${at.stars} stars`;
   };
 
