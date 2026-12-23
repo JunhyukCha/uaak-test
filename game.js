@@ -243,16 +243,19 @@
   const pop = (id) => { const el = $(id); if (!el) return; el.classList.add("pop"); setTimeout(() => el.classList.remove("pop"), 120); };
 
   function title(msg) {
-    const d = load();
+    if (match && !free && savedWords()) setWords(savedWords());      // gone in the middle of a new word: back to the words whose sounds are kept
+    const d = load(), has = (w) => !!(d && w && d.bank[w] && d.bank[w].length >= TAKES), mine = d && [d.words, savedWords()].find((ws) => ws && ws.every(has));      // mine: the last four words with all their sounds kept
     flow++; match = null; if (engine) engine.cancelRecord();
     mode = "title"; $("hud").hidden = true;
     show(`<h1>우아악<em>벧</em></h1><p>이상한 말을 외쳐서 조종하는 바보 게임 · 시험판</p>
-      <p class="small">아래 네 말로 여러 가지 게임을 해요. 모두 ${Match.ROUNDS}판, 판마다 게임이 ${PER_ROUND}개 나오고 말 하나가 바뀌어요.<br>말마다 3번씩 외치면, 그 목소리로 판정해요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
+      <p class="small">아래 네 말로 여러 가지 게임을 해요. 말마다 ${TAKES}번씩 외치면, 그 목소리로 판정해요.<br>한 번 외친 소리는 이 브라우저에 저장돼요. 헤드셋·이어폰 마이크면 더 잘 돼요.</p>
       <div class="words" style="display:grid;grid-template-columns:auto 1fr;gap:.4em .6em;align-items:center;max-width:420px;margin:0 auto">${SOUNDS.map((s, i) => `<label for="w${i}" style="text-align:right">${s.act}${s.long ? "<small> (길게)</small>" : ""}</label>
         <div style="text-align:left"><input id="w${i}" type="text" value="${s.key}" placeholder="예: ${s.ex}" autocomplete="off" maxlength="20" style="font-size:1.15em;padding:.25em .5em;border-radius:10px;border:2px solid #1e1b2e;width:min(48vw,200px)"> <small id="wi${i}"></small></div>`).join("")}</div>
       <p class="msg" id="werr"></p>
-      <div class="row"><button id="roll" type="button">🎲 다시 뽑기</button></div>
-      <div class="row"><button class="go" id="b2" type="button">게임 시작</button><button class="go alt" id="free" type="button">골라 하기 (${GAMES.length}개)</button></div>
+      <div class="row"><button id="roll" type="button">🎲 다시 뽑기</button><button id="mine" type="button" hidden>저장한 말로 되돌리기</button></div>
+      <p class="small" id="have"></p>
+      <div class="row"><button class="go" id="b2" type="button">게임 시작</button><button class="go alt" id="same" type="button">이 말 그대로 시작</button><button class="go alt" id="free" type="button">게임 하나씩 골라 하기 (${GAMES.length}개)</button></div>
+      <p class="small">'게임 시작'은 판마다 새 말을 하나씩 받아요. '이 말 그대로'는 말이 끝까지 안 바뀌어요. 둘 다 ${Match.ROUNDS}판이고, 판마다 게임이 ${PER_ROUND}개 나와요.</p>
       <div class="row"><button id="b9" type="button">소리 테스트</button><button id="b7" type="button" hidden>따라하기 다시</button><button id="b8" type="button">글자 확인 테스트</button></div>
       <p class="msg" id="msg">${msg || ""}</p>
       <p class="small" id="prep">${prepText}</p>
@@ -270,14 +273,20 @@
       return "";
     };
     // sounds followed before are kept: only words without a saved follow-along are asked for
-    const buttons = () => { $("b7").hidden = !(d && read().some((w) => w && d.bank[w] && d.bank[w].length)); };
+    const buttons = () => {
+      const ws = read().filter(Boolean), left = ws.filter((w) => !has(w));
+      $("b7").hidden = left.length === ws.length; $("mine").hidden = !mine || mine.every((w, i) => w === read()[i]);
+      $("have").textContent = !left.length ? "네 말 모두 소리가 저장돼 있어요. 다시 안 외쳐도 돼요." : left.length < ws.length ? `아직 안 외친 말만 ${TAKES}번씩 외치면 돼요: ${left.join(", ")}` : "";
+    };
     SOUNDS.forEach((_, i) => ($("w" + i).oninput = () => { ipa(); buttons(); $("werr").textContent = ""; }));
-    $("roll").onclick = () => { pickWords().forEach((w, i) => ($("w" + i).value = w)); ipa(); buttons(); $("werr").textContent = ""; };
+    const fill = (ws) => { ws.forEach((w, i) => ($("w" + i).value = w)); ipa(); buttons(); $("werr").textContent = ""; };
+    $("roll").onclick = () => fill(pickWords()); $("mine").onclick = () => fill(mine);
     ipa(); buttons();
     const take = () => {                     // the words as typed here -> the game's words
       const err = check(); if (err) { $("werr").textContent = err; return false; }
       setWords(read()); saveWords(); return true;
     };
+    $("same").onclick = () => { if (take()) begin(playSame, false); };
     $("b2").onclick = () => { if (take()) begin(playMatch, false); };
     $("free").onclick = () => { if (take()) begin(freePlay, false); };
     $("b9").onclick = () => { if (take()) begin(practice, false); };
@@ -393,12 +402,14 @@
   async function practice() { mode = "calibrate"; await teachMissing(null); testScreen(); }
 
   // ---------- one game: rounds of [a new word -> say it 3 times -> the stages, one after another with the same words -> points] ----------
-  let match = null, course = FIRST, deck = [];       // course: the stages of this round; deck: games still to come
-  function playMatch() { flow++; free = null; course = FIRST; deck = []; match = Match.createMatch(Match.plan(ACTIONS.length), 1, PER_ROUND); playRound(); }
+  let match = null, course = FIRST, deck = [], asIs = false;       // course: the stages of this round; deck: games still to come; asIs: the words stay as they are, nobody gets a new one
+  function newMatch(keep) { flow++; free = null; course = FIRST; deck = []; asIs = keep; match = Match.createMatch(Match.plan(ACTIONS.length), 1, PER_ROUND); playRound(); }
+  const playMatch = () => newMatch(false), playSame = () => newMatch(true), keepWord = () => match.give(SOUNDS[match.slot].key, "same");
   function deal() { return Array.from({ length: PER_ROUND }, () => { if (!deck.length) deck = shuffled(GAMES.filter((l) => !FIRST.includes(l))); return deck.pop(); }); }
   async function playRound() {
     mode = "calibrate"; $("hud").hidden = true; if (match.round) course = deal();
-    do await getWord(); while (!keyboardOnly && !(await teachMissing(match.slot)));   // "다른 말 받기" on the way: get another word
+    if (asIs) { keepWord(); if (!keyboardOnly) await teachMissing(null); }
+    else do await getWord(); while (!keyboardOnly && !(await teachMissing(match.slot)));   // "다른 말 받기" on the way: get another word
     testScreen();
   }
   // ---------- 골라 하기: any one game, as often as the player likes, with the words of the first screen ----------
@@ -412,7 +423,7 @@
     const mine = [...card.querySelectorAll(".games canvas")]; let k = 0;                      // the pictures, one after another so that the page never stands still
     const next = () => { if (k >= mine.length || !mine[k].isConnected) return; picture(GAMES[k], mine[k]); k++; setTimeout(next, 0); }; next();
   }
-  function playOne(level) { course = [level]; match = Match.createMatch([0], 1, 1); match.give(SOUNDS[0].key, "list"); testScreen(); }
+  function playOne(level) { course = [level]; match = Match.createMatch([0], 1, 1); keepWord(); testScreen(); }
   function freeEnd() {
     const me = match.rounds[0].stages[0][ME], level = course[0], was = free[level.name], now = me.points.total; free[level.name] = Math.max(now, was || 0);
     show(`<h2>${level.name}</h2>${bigWord(now + "점")}<dl class="sheet">${sheetLine(level, me)}</dl><p>${was === undefined ? "" : now > was ? "새 최고 점수!" : `최고 점수는 ${was}점`}</p>
@@ -432,9 +443,9 @@
       const head = `<p class="small">${match.round + 1}번째 판 · 모두 ${match.count}판</p>`;
       const choose = () => {
         show(`${head}<h2>이번엔 '${s.act}' 말이 바뀌어요</h2><p>지금 말은 '${s.key}'. 새 말은 누가 정할까요?</p>
-          <div class="row"><button class="go" id="list" type="button">🎲 목록에서 뽑기</button><button class="go alt" id="friend" type="button">✍️ 친구가 적어 주기</button></div>
+          <div class="row"><button class="go" id="list" type="button">🎲 목록에서 뽑기</button><button class="go alt" id="friend" type="button">✍️ 친구가 적어 주기</button><button id="keep" type="button">지금 말 그대로</button></div>
           <p class="small">옆에 친구가 있으면 친구에게 맡겨 보세요.</p><div class="row">${HOME}</div>`);
-        $("list").onclick = roll; $("friend").onclick = write;
+        $("list").onclick = roll; $("friend").onclick = write; $("keep").onclick = () => { keepWord(); done(); };
       };
       const roll = () => {
         const w = pickFor(slot, words, [...match.used, ...shown]); shown.push(w);
@@ -581,14 +592,14 @@
   function testScreen() {
     if (match) { newStage(); mode = "calibrate"; }          // the game to come is seen behind the card
     const next = match && course[match.stage], before = match && match.stage ? course[match.stage - 1] : null;      // before: the stage just played with these same words
-    const fresh = SOUNDS.map((s, i) => (before ? next.does[s.id] !== before.does[s.id] : !!match && !!match.card && match.card.slot === i)), changed = before ? SOUNDS.filter((_, i) => fresh[i]) : [];
-    show(`${before ? `<p class="small">${before.name} 끝! 지금까지 ${match.total(ME)}점</p>` : ""}
+    const fresh = SOUNDS.map((s, i) => (before ? next.does[s.id] !== before.does[s.id] : !!match && !!match.card && match.card.from !== "same" && match.card.slot === i)), changed = before ? SOUNDS.filter((_, i) => fresh[i]) : [];
+    show(`${before ? `<p class="small">${before.name} 끝! 지금까지 ${match.total(ME)}점</p>` : match && !free ? `<p class="small">${match.round + 1}번째 판 · 모두 ${match.count}판</p>` : ""}
       <h2>${before ? `다음은 ${next.name}!` : next ? `${next.name}!` : "소리 테스트"}</h2>
       ${next ? `<p>${next.tip}</p>` : ""}
       ${before && changed.length === 1 ? `<p>말은 그대로예요.${changed.map((s) => ` '${s.key}'${topic(s.key)} 이제 <b>${next.does[s.id]}</b>!`).join("")}</p>` : before ? "<p>말은 그대로, 하는 일이 바뀌어요!</p>" : keyboardOnly ? "" : `<p>하나씩 외쳐 보세요. 맞는 칸에 불이 들어오면 성공!</p>`}
       <div class="test">${SOUNDS.map((s, i) => `<div id="t-${s.key}"${fresh[i] ? ' class="new"' : ""}><b${bare(s.key).length > 2 ? ' class="long"' : ""}>${s.key}</b><small>${next ? next.does[s.id] : s.act}</small>${keyboardOnly ? `<br><small>${KEYS[s.id]}</small>` : `<button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button>`}</div>`).join("")}</div>
       ${keyboardOnly ? `<div class="row"><button class="go" id="b1" type="button">출발!</button>${HOME}</div>` : `<p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
-      <div class="row"><button class="go" id="b1" type="button">${match ? "출발!" : "게임 시작"}</button></div>
+      <div class="row"><button class="go" id="b1" type="button">${match ? "출발!" : "게임 시작"}</button>${match ? "" : `<button class="go alt" id="same" type="button">이 말 그대로 시작</button>`}</div>
       <details${match ? "" : " open"}><summary>소리가 이상할 때</summary>
         <div class="row"><button id="b5" type="button">실전 테스트 (20번)</button><button class="judge-btn" id="jb" type="button">판정: ${judgeName}</button>
         <button id="b3" type="button">내 소리 모두 들려주기</button><button id="b4" type="button">진단 녹음 저장</button>${match ? "" : `<button id="b2" type="button">처음부터 다시 따라하기</button>`}</div>
@@ -606,7 +617,7 @@
       $("tres").textContent = e.label === "?" ? `모르는 소리예요 (제일 비슷한 건 '${e.guess}')` : `'${e.label}' · 소리 시작 ${Math.round((e.at - e.t) * 1000)}ms 뒤 판별 · 크기 ${Math.round(e.loud * 100)}%`;
     });
     onLeave = off;
-    $("b1").onclick = () => (match ? startStage() : playMatch());
+    $("b1").onclick = () => (match ? startStage() : playMatch()); if ($("same")) $("same").onclick = playSame;
     if ($("b2")) $("b2").onclick = () => { bank.clear(); practice(); };
     $("b5").onclick = drill;
     $("jb").onclick = nextJudge;
@@ -649,7 +660,7 @@
       const out = {};
       for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, dur: x.dur, maxP: x.maxP, loud: x.loud, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)),
         e: x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Array.from(v, (u) => Math.round(u * 10000) / 10000)])) : null }));
-      localStorage.setItem(STORE, JSON.stringify({ bank: out, denoise }));
+      localStorage.setItem(STORE, JSON.stringify({ bank: out, denoise, words: SOUNDS.map((s) => s.key) }));
     } catch (e) { /* private mode: calibrate each time */ }
   }
   function saveWords() { try { localStorage.setItem(WORD_STORE, JSON.stringify(SOUNDS.map((s) => s.key))); } catch (e) { /* private mode */ } }
@@ -747,10 +758,10 @@
   }
   // ---------- 점수 ----------
   const signed = (n) => (n < 0 ? "−" + -n : "+" + n);
-  const FROM = { friend: "친구가 지은 말", list: "목록에서 나온 말" };
+  const FROM = { friend: "친구가 지은 말", list: "목록에서 나온 말", same: "그대로 둔 말" };
   function stageEnd() {                    // more stages with the same words, or the points of the round
     mode = "clear"; sfx.reveal();
-    match.finish(stage.results().slice(0, match.players));
+    match.finish(stage.results().slice(0, match.players).map((r) => ({ ...r, game: stage.level.name })));
     if (free) freeEnd(); else if (match.stage) testScreen(); else roundEnd();
   }
   const oops = (level) => level.oops || "추락";       // what goes wrong in this game
@@ -759,7 +770,7 @@
     const r = match.rounds[match.rounds.length - 1], mine = r.stages.map((s) => s[ME]), n = match.rounds.length, sum = (k) => mine.reduce((s, x) => s + x[k], 0);
     show(`<p class="small">${n}번째 판 끝 · 모두 ${match.count}판</p>${bigWord(match.points(r, ME) + "점")}
       <dl class="sheet">${mine.map((me, i) => sheetLine(course[i], me)).join("")}</dl>
-      <p>이번에 바뀐 말: ${ACTIONS[r.slot].act} <b>'${r.word}'</b> · ${FROM[r.from]}</p>
+      ${r.from === "same" ? "" : `<p>이번에 바뀐 말: ${ACTIONS[r.slot].act} <b>'${r.word}'</b> · ${FROM[r.from]}</p>`}
       ${keyboardOnly ? "" : `<p class="small">${sum("heard")}번 외쳤고, 그중 ${sum("unknown")}번은 게임이 못 알아들었어요.</p>`}
       ${n > 1 ? `<p class="small">지금까지 ${match.total(ME)}점</p>` : ""}
       <div class="row"><button class="go" id="b1" type="button">${match.over ? "최종 점수 보기" : "다음 판"}</button>${HOME}</div>`);
@@ -767,10 +778,10 @@
   }
   function matchEnd() {
     show(`<h2>게임 끝!</h2>${bigWord(match.total(ME) + "점")}
-      <dl class="sheet">${match.rounds.map((r, i) => `<dt>${i + 1}판 · ${ACTIONS[r.slot].act} '${r.word}' <small>${FROM[r.from]}</small></dt><dd>${match.points(r, ME)}</dd>`).join("")}</dl>
+      <dl class="sheet">${match.rounds.map((r, i) => `<dt>${i + 1}판 · ${asIs ? r.stages.map((s) => s[ME].game).join(", ") : `${ACTIONS[r.slot].act} '${r.word}' <small>${FROM[r.from]}</small>`}</dt><dd>${match.points(r, ME)}</dd>`).join("")}</dl>
       <div class="row"><button class="go" id="b1" type="button">한 게임 더</button>${HOME}</div>`);
     sfx.win();
-    $("b1").onclick = playMatch;
+    $("b1").onclick = () => newMatch(asIs);
   }
   $("restart").onclick = () => { if (mode === "play") startStage(); };
   // how readily a sound counts: 엄격 = fewer accidental commands from talking/coughing, 너그럽게 = fewer "?"
@@ -934,7 +945,7 @@
   }
   let last = performance.now();
   function loop(now) {
-    const dt = Math.min(0.033, (now - last) / 1000); last = now;
+    const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now;       // never back in time: the first picture can carry an earlier time than `last`
     if (mode === "play") step(dt);
     const lead = stage.players[ME], look = LOOKS[stage.kind], t = now / 1000; look.camera(stage, view, cam, dt);
     cx.setTransform(view.s, 0, 0, view.s, -cam.x * view.s, -cam.y * view.s);

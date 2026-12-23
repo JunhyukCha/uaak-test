@@ -63,7 +63,7 @@ Playwright로 실제 페이지를 열고 가짜 마이크에 녹음을 흘려 �
 
 | 파일 | 확인하는 것 |
 | --- | --- |
-| `match_test.js` | **한 게임 전체를 목소리로**(친구가 적은 말 → 3번 외치기 → 스테이지 → 점수, 4판). Speech Commands 시험 녹음 폴더를 줌: `node browser/match_test.js <폴더> [말한 사람]`. 한 판에 2분쯤, 4판이면 8분쯤. `ROUNDS=1`은 한 판만, `GAMES=fishing,volley`처럼 적으면 골라 하기로 그 게임들만 |
+| `match_test.js` | **한 게임 전체를 목소리로**(친구가 적은 말 → 3번 외치기 → 스테이지 → 점수, 4판). Speech Commands 시험 녹음 폴더를 줌: `node browser/match_test.js <폴더> [말한 사람]`. 한 판에 2분쯤, 4판이면 8분쯤. `SAME=1`은 말을 안 바꾸는 게임과 새로고침 뒤에도 소리가 남는지(1분 반). `ROUNDS=1`은 한 판만, `GAMES=fishing,volley`처럼 적으면 골라 하기로 그 게임들만 |
 | `heard_test.py` | 따라하기 전체. 검사를 일부러 고장 내도 안 멈추는지 |
 | `hang_test.py` | 새로고침을 반복해도 "확인 중…"에서 안 멈추는지 |
 | `words_test.py` | 단어 직접 적기 → 따라하기 → 게임 |

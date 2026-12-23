@@ -1,6 +1,6 @@
 // A whole game by voice, with real people's recordings: friend's word -> say it 3 times -> 달리기 -> the same words in 욕조 타기 -> points; then every round a new word and two other games. No page error.
 //   node tools/browser/match_test.js <folder of Speech Commands words> [speaker id] [folder for screenshots]
-// ROUNDS=1 plays only the first round. GAMES=fishing,volley (ids of games/, or names) plays those in 골라 하기 instead of a match. The folder is the unpacked speech_commands_test_set_v0.02 (stop/, no/, ... with <speaker>_nohash_<n>.wav). Needs playwright and ffmpeg.
+// ROUNDS=1 plays only the first round. GAMES=fishing,volley (ids of games/, or names) plays those in 골라 하기 instead of a match. SAME=1 plays a match with the words as they are (이 말 그대로 시작): 3 times each once, never again, not even after a reload. The folder is the unpacked speech_commands_test_set_v0.02 (stop/, no/, ... with <speaker>_nohash_<n>.wav). Needs playwright and ffmpeg.
 const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const [REC, WHO = "4c6167ca", SHOTS] = process.argv.slice(2), ROOT = path.join(__dirname, "../..");
 const ROUNDS = +process.env.ROUNDS || 99;
@@ -44,6 +44,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   if (process.env.PLAN) await pg.evaluate((o) => { Match.plan = () => o; }, process.env.PLAN.split(",").map(Number));   // e.g. PLAN=1,0,3,2: which action changes in which round
   let k = 0, taught = 0;
   if (process.env.GAMES) { await picked(process.env.GAMES.split(",")); await b.close(); srv.close(); process.exit(errs.length ? 1 : 0); }
+  if (process.env.SAME) { await same(); await b.close(); srv.close(); process.exit(errs.length ? 1 : 0); }
   await pg.click("#b2");
   for (let round = 0; round < ROUNDS; round++) {
     await pg.waitForSelector("#friend", { timeout: 60000 });
@@ -87,6 +88,28 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     }
     return { asked, tries };
   }
+  // 이 말 그대로 시작: the first game by voice, the others only shown and ended; after a reload everything starts without following along
+  async function same() {
+    const words = () => pg.evaluate(() => __uaak.SOUNDS.map((s) => s.key).join(" ")), typed = () => pg.$$eval(".words input", (a) => a.map((e) => e.value).join(" ")), must = (ok, what) => { if (!ok) { errs.push(what); console.log("  !!", what); } };
+    await pg.click("#same"); const { asked, tries } = await follow(), mine = await words(); console.log(at(), `asked to say ${asked.join(", ")} (${tries} takes for ${asked.length * 3})`); must(asked.length === 4, "all four words are said 3 times the first time");
+    const whole = async (voiced) => {
+      for (let n = 0; n < 8; n++) {
+        await pg.waitForSelector(".test"); const card = await text("#card"); must(!(await pg.$(".dots, #list, .test .new")) || n % 2, "nothing to follow along, no new word: " + card); must((await words()) === mine, "the words changed"); if (!n) { console.log(at(), "   first card:", card.slice(0, 160)); await shot("same_card"); }
+        await pg.click("#b1"); if (!n && voiced) await run(0, { jump: 0, right: 0, left: 0, action: 0 }, new Set()); else { await pg.waitForFunction(() => __uaak.mode === "play"); await pg.evaluate(() => __uaak.stage.players.forEach((p) => (p.goalT = 1))); }
+        if (n % 2) { await pg.waitForSelector(".sheet"); if (n === 1) { console.log(at(), "   round:", await text("#card")); await shot("same_round"); } await pg.click("#b1"); }
+      }
+      console.log(at(), "   end:", await text("#card")); await shot("same_end"); must(/4판 · /.test(await text(".sheet")), "four rounds with the names of the games");
+    };
+    await whole(true); await pg.click("#b1"); await pg.waitForSelector(".test"); must(!(await pg.$(".dots, #list")), "한 게임 더 keeps the words too"); await pg.click("#home");
+    await pg.reload(); await pg.waitForFunction(() => /완료/.test(document.getElementById("prep").textContent), null, { timeout: 60000 });
+    must((await typed()) === mine && /저장돼/.test(await text("#have")) && !(await pg.isVisible("#mine")), "after a reload the words and their sounds are there"); await shot("same_title");
+    await pg.click("#roll"); must((await typed()) !== mine && (await pg.isVisible("#mine")), "other words can be drawn"); console.log(at(), "   other words:", await text("#have")); await pg.click("#mine"); must((await typed()) === mine && !(await pg.isVisible("#mine")), "and the kept ones come back");
+    let t = Date.now(); await pg.click("#same"); await pg.waitForSelector(".test"); console.log(at(), `   after a reload: ready in ${((Date.now() - t) / 1000).toFixed(1)} s, asked for nothing:`, !(await pg.$(".dots, #list"))); await pg.evaluate((w) => { __say(w, 1); }, now.jump).catch(() => {});
+    await pg.click("#home"); await pg.click("#free"); await pg.waitForSelector(".games"); await shot("same_picker"); await pg.click("#home");
+    await pg.click("#b2"); await pg.click("#list"); await pg.waitForSelector("#b1"); await pg.click("#b1"); await pg.waitForSelector(".dots"); await pg.click("#home"); must((await typed()) === mine && /저장돼/.test(await text("#have")), "gone in the middle of a new word: the kept words are back");
+    await pg.click("#b2"); await pg.waitForSelector("#keep"); await shot("same_keep"); await pg.click("#keep"); await pg.waitForSelector(".test"); must(!(await pg.$(".dots")) && (await words()) === mine, "지금 말 그대로 skips the new word"); console.log(at(), "   지금 말 그대로:", (await text("#card")).slice(0, 120));
+    console.log("errors:", errs.length ? errs : "none");
+  }
   // 골라 하기: four words, 3 times each, then one game after another
   async function picked(games) {
     await pg.click("#free"); const { asked, tries } = await follow(); console.log(at(), `asked to say ${asked.join(", ")} (${tries} takes for ${asked.length * 3})`);
@@ -120,7 +143,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     // the stage, by voice only: walk, let go before an edge (x, the speed it takes), jump; 박치기 at the crates
     const edges = [[900, 110], [1780, 190], [2354, 60]], from = Date.now(); let pic = false, traced = 0, last = "";
     for (;;) {
-      const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: __uaak.stage.crates.filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice, words: __uaak.shouts.list.map((w) => w.text) }));
+      const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: (__uaak.stage.crates || []).filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice, words: __uaak.shouts.list.map((w) => w.text) }));
       if (s.mode !== "play") break;
       s.words.forEach((w) => shown.add(w));
       if (process.env.TRACE && Date.now() - traced > 400) { traced = Date.now(); console.log(at(), JSON.stringify(s)); }
