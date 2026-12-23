@@ -3,14 +3,14 @@
 (function (root) {
   "use strict";
   const Phon = root.Phon || require("./phon.js");
-  // the four actions; "long" ones go on while the sound goes on
+  // the four keys of every stage; "long" ones go on while the sound goes on. What 액션 does is up to the stage (does, in its level)
   const ACTIONS = [
     { id: "jump", act: "점프", hint: "짧고 세게! 크게 할수록 높이 뛰어요.", long: false, ex: "벧" },
     { id: "right", act: "오른쪽", hint: "길게 끌어요(0.5초쯤). 길게 할수록 계속 가요.", long: true, ex: "우~" },
     { id: "left", act: "왼쪽", hint: "길게 끌어요(0.5초쯤). 길게 할수록 계속 가요.", long: true, ex: "이~" },
-    { id: "butt", act: "박치기", hint: "짧고 세게! 상자를 부숴요.", long: false, ex: "팍" },
+    { id: "action", act: "액션", hint: "짧고 세게! 하는 일은 스테이지마다 달라요.", long: false, ex: "팍" },
   ];
-  // 100 sounds: 40 that can be held (walking goes on while the sound goes on), 60 short ones (jump, headbutt)
+  // 100 sounds: 40 that can be held (walking goes on while the sound goes on), 60 short ones (jump, action)
   const HOLD = ["우~", "이~", "아~", "오~", "에~", "으~", "야~", "요~", "유~", "와~", "워~", "냐~", "뇨~", "뮤~", "메~", "모~", "무~", "미~", "마~", "나~",
     "노~", "누~", "니~", "라~", "로~", "루~", "리~", "히~", "호~", "후~", "하~", "우와~", "오오~", "에이~", "아이~", "이야~", "음~", "흠~", "응~", "오우~"];
   const SHORT = ["벧", "팍", "퐁", "뿅", "빵", "퍽", "킥", "콕", "탁", "툭", "펑", "쾅", "짠", "딱", "똑", "쿵", "팡", "빡", "뽁", "붐",
@@ -45,7 +45,7 @@
   const easyToTell = (ws) => ws.every((w, i) => clash(w, i, ws) === null);
 
   const shuffled = (a, rnd = Math.random) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  function pickWords() {      // [jump, right, left, headbutt]
+  function pickWords() {      // [jump, right, left, action]
     for (let k = 0; k < 500; k++) { const L = shuffled(HOLD).slice(0, 2), S = shuffled(SHORT).slice(0, 2), ws = [S[0], L[0], L[1], S[1]]; if (easyToTell(ws)) return ws; }
     return ["벧", "우~", "이~", "팍"];
   }

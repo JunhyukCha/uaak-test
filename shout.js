@@ -42,11 +42,11 @@
     function place(w, players, area, walls, taken, dt) {
       const p = w.at || players[w.i], face = p.face || 1, W = w.w, Hh = w.h, side = W / 2 + R + 8;
       const box = (x, y) => ({ x: clamp(x, area.x0, area.x1 - W), y: clamp(y, area.y0, area.y1 - Hh), w: W, h: Hh });
-      const over = () => box(p.x - W / 2 - (w.held ? face * (W / 2 - R * 0.7) : 0), p.y - HEAD - GAP - Hh);     // over the head; a held word trails behind the walking blob, never ahead of it
+      const over = () => p.low ? box(p.x - W / 2, p.y + p.low) : box(p.x - W / 2 - (w.held ? face * (W / 2 - R * 0.7) : 0), p.y - HEAD - GAP - Hh);     // over the head (seen from above, ride.js: behind the tub, on road that is already past); a held word trails behind the walking blob, never ahead of it
       const beside = () => box(p.x - W / 2 - w.aside * side, p.y - Hh * 0.6);
       // a jump that ends too close to the top for a word over the head: it goes beside the blob from the start, on the side it is moving away from
       const top = p.y - (p.vy < 0 && !w.at ? p.vy * p.vy / (2 * tune.gravity) : 0) - HEAD - GAP - Hh, was = w.aside ? beside() : over();
-      if (w.at || top >= area.y0 && p.ground) w.aside = 0; else if (top < area.y0 && !w.aside) w.aside = p.x - face * side - W / 2 < area.x0 || p.x - face * side + W / 2 > area.x1 ? -face : face;
+      if (w.at || p.low || top >= area.y0 && p.ground) w.aside = 0; else if (top < area.y0 && !w.aside) w.aside = p.x - face * side - W / 2 < area.x0 || p.x - face * side + W / 2 > area.x1 ? -face : face;
       const home = w.aside ? beside() : over(); w.dx += was.x - home.x; w.dy += was.y - home.y; w.tx += was.x - home.x; w.ty += was.y - home.y;
       const own = { x: p.x - R, y: p.y - HEAD, w: 2 * R, h: HEAD + R }, solid = walls.concat(taken);
       const cost = (b) => { let on = w.at ? 0 : shared(b, own) * 3; for (const s of solid) on += shared(b, s); return Math.abs(b.x - home.x) * ((b.x - home.x) * face > 0 ? 1.4 : 1) + Math.abs(b.y - home.y) + (on / Hh) * 12; };

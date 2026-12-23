@@ -1,14 +1,17 @@
-// the stage: ground, crates, stars, and any number of blobs. It only takes commands ("player 0 jumps, loudness 0.8") and moves time on.
+// 달리기, seen from the side: ground, crates, stars, and any number of blobs. The other kind of stage is ride.js; both take the same four commands. It only takes commands ("player 0 jumps, loudness 0.8") and moves time on.
 // No screen, no sound and no microphone in here: what happened is told through fx(name, player, data). Also runs in node (tools/test/).
 (function (root) {
   "use strict";
   const { tune } = root.Config || require("./config.js");     // how it feels: jump heights, speeds, gravity
   const H = 540, GY = 440, R = 26;               // view height, ground level, blob radius
   const LEVELS = [{
+    kind: "run", name: "달리기", tip: "달리고, 뛰고, 상자를 부수며 골까지!",
+    does: { jump: "점프", right: "오른쪽", left: "왼쪽", action: "박치기" },       // what the four keys do here, as the player reads it
+    fast: 30,                                     // seconds that still get all the points for being fast
     ground: [[-600, 900], [1020, 1780], [1980, 3500]],
     blocks: [[2380, 2600, 120]],                  // x0, x1, height: a step to jump onto
     crates: [1500, 1500, 1500],                   // one column of three
-    signs: [[150, "{right}~ = 오른쪽"], [700, "{right}~~ 하다가 {jump}!"], [1360, "{butt}! {butt}! {butt}!"], [1700, "{right}~ 길게, {jump} 크게!!"], [2230, "높다! 크~게 {jump}!!"]],
+    signs: [[150, "{right}~ = 오른쪽"], [700, "{right}~~ 하다가 {jump}!"], [1360, "{action}! {action}! {action}!"], [1700, "{right}~ 길게, {jump} 크게!!"], [2230, "높다! 크~게 {jump}!!"]],
     // x, height above the ground (30: just walk, 150: jump, 215: only a loud jump); going back for one needs the left word
     stars: [[330, 30], [480, 150], [960, 130], [1180, 30], [1260, 215], [1640, 30], [1880, 150], [2060, 215], [2490, 150], [2850, 215]],
     goal: 3150,
@@ -44,7 +47,7 @@
         if (p.ground || p.coyote > 0) jump(p, loud); else p.buffered = { loud, t: 0.15 };
       } else if (id === "right" || id === "left") {
         p.walk = id === "right" ? 1 : -1; p.face = p.walk; p.loud = loud; p.mouth = id === "right" ? "pucker" : "grin"; p.mouthT = 9;
-      } else if (id === "butt") {
+      } else if (id === "action") {
         p.dash = 0.22; p.mouth = "teeth"; p.mouthT = 0.4; fx("butt", p);
         if (p.ground) p.vy = -260;
       }
@@ -100,10 +103,10 @@
         if (p.x > level.goal && !p.goalT) { p.goalT = t; fx("goal", p); }
       }
     }
-    return { level, players, crates, stars, command, onset, hold, release, step,
+    return { kind: "run", outro: 0.7, level, players, crates, stars, command, onset, hold, release, step,
       get t() { return t; },
       get done() { return players.every((p) => p.goalT > 0); },
-      results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown })) };
+      results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown, fast: level.fast })) };
   }
   const api = { LEVELS, H, GY, R, STAR_R, createStage };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Stage = api;

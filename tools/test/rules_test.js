@@ -1,5 +1,5 @@
 // The rules without a browser: words, rounds and points, the stage with one and two players.   node tools/test/rules_test.js
-const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), Shout = require("../../shout.js"), { CONFIG } = require("../../config.js");
+const assert = require("assert"), W = require("../../words.js"), M = require("../../match.js"), S = require("../../stage.js"), Ride = require("../../ride.js"), Shout = require("../../shout.js"), { CONFIG } = require("../../config.js");
 const test = (name, f) => { f(); console.log("ok  " + name); };
 
 test("a new word is always easy to tell from the other three, and never one used before", () => {
@@ -29,13 +29,23 @@ test("points", () => {
   m.give("퐁", "list"); m.finish([{ stars: 3, sec: 80, falls: 0 }, { stars: 0, sec: 90, falls: 0 }]);
   assert(m.over); assert.strictEqual(m.total(0), 90); assert.strictEqual(m.total(1), 55); assert.deepStrictEqual(m.rounds.map((r) => r.word), ["메~", "퐁"]);
 });
+test("two stages in a round: played with the same word, both count, and the word changes only after the second", () => {
+  const run = { stars: 3, sec: 40, falls: 0, fast: 30 }, ride = { stars: 2, sec: 70, falls: 1, fast: 62 }, m = M.createMatch([3, 1], 1, 2); m.give("팍", "list");
+  assert.strictEqual(m.finish([run])[0].points.total, 70); assert.deepStrictEqual([m.round, m.stage, m.slot, m.card.word, m.total(0)], [0, 1, 3, "팍", 70]);
+  assert.strictEqual(m.finish([ride])[0].points.total, 57); assert.deepStrictEqual([m.round, m.stage, m.slot, m.card, m.total(0), m.over], [1, 0, 1, null, 127, false]);
+  m.give("오~", "friend"); m.finish([run]); m.finish([run]); assert(m.over); assert.strictEqual(m.points(m.rounds[1], 0), 140); assert.strictEqual(m.total(0), 267); assert.deepStrictEqual(m.rounds.map((r) => r.word), ["팍", "오~"]);
+});
+test("every stage, whatever its kind, is played with the same four keys and says what each does", () => {
+  const keys = W.ACTIONS.map((a) => a.id).sort(); assert.deepStrictEqual(keys, ["action", "jump", "left", "right"]);
+  for (const L of [...S.LEVELS, ...Ride.LEVELS]) { assert(L.name && L.tip && L.fast > 0); assert.deepStrictEqual(Object.keys(L.does).sort(), keys); for (const s of L.signs) for (const [, id] of s[1].matchAll(/\{(\w+)\}/g)) assert(keys.includes(id), s[1]); }
+});
 // a simple player that walks and jumps in time; every star can be reached and every stage can be finished
 function run(stage, i) {
   const p = stage.players[i], L = stage.level; if (p.dead > 0 || p.goalT) return;
   if (p.walk !== 1) stage.command(i, "right", 0.6);
   if (!p.ground) return;
   const near = (x, a) => x - p.x > 0 && x - p.x < a;
-  if (stage.crates.some((c) => !c.broken && near(c.x, 90)) && p.dash <= 0) stage.command(i, "butt", 1);
+  if (stage.crates.some((c) => !c.broken && near(c.x, 90)) && p.dash <= 0) stage.command(i, "action", 1);
   else if (L.ground.some(([, b]) => near(b, 40)) || L.blocks.some(([a]) => near(a, 90))) stage.command(i, "jump", 1);
 }
 S.LEVELS.forEach((level, n) => {
@@ -55,6 +65,66 @@ S.LEVELS.forEach((level, n) => {
     assert(a.x > 1000); assert.strictEqual(b.x, level.checkpoints[0] - 60); assert.strictEqual(b.heard, 0); assert(!st.done);
     for (let f = 0; f < 60 * 90 && !st.done; f++) { run(st, 0); run(st, 1); st.step(1 / 60); }
     assert(st.done); assert.strictEqual(a.stars + b.stars, st.stars.filter((s) => s.by >= 0).length); assert(st.results()[1].sec > st.results()[0].sec);
+  });
+});
+// 욕조 타기: a rider who sees what is needed (Ride.pilot) but whose shouts are understood late, and whose sounds end late, as with a real voice
+function rider(stage, i, { lag = 0, loud = 0.6, skip = "" } = {}) {
+  const due = []; let way = 0, held = 0, wait = 0, t = 0; const later = (f, s) => due.push({ at: t + s, f });
+  return (dt) => {
+    t += dt; wait -= dt; held += dt; for (let k = due.length - 1; k >= 0; k--) if (due[k].at <= t) due.splice(k, 1)[0].f();
+    const now = Ride.pilot(stage, lag, way), id = now.jump && skip !== "jump" ? "jump" : now.action && skip !== "action" ? "action" : "";
+    if (id && wait <= 0) { if (way) { way = 0; later(() => stage.release(i), 0.1); } later(() => stage.command(i, id, loud), lag); wait = 0.45; }
+    else if (way) { if (now.steer !== way && held > 0.25) { way = 0; later(() => stage.release(i), 0.1); wait = 0.12; } }
+    else if (now.steer && wait <= 0) { way = now.steer; held = 0; const w = way; later(() => stage.command(i, w > 0 ? "right" : "left", loud), lag); }
+  };
+}
+const ride = (level, count, riders, sec = 150, seen = {}) => { const st = Ride.createStage(level, count, (n) => { seen[n] = (seen[n] || 0) + 1; }), go = riders.map((o, i) => o && rider(st, i, o)); st.command(0, "jump", 0);
+  for (let f = 0; f < 60 * sec && !st.done; f++) { go.forEach((g) => g && g(1 / 60)); st.step(1 / 60); } return st; };
+Ride.LEVELS.forEach((level, n) => {
+  const name = `bathtub ${n + 1}`, road = Ride.layRoad(level), g = CONFIG.gravity.value, air = (h) => 2 * Math.sqrt(2 * h / g), pace = (d) => CONFIG.ride_slow.value + (CONFIG.ride_fast.value - CONFIG.ride_slow.value) * d / level.goal;
+  test(`${name}: quiet or loud, and understood 0.3 s late, one rider gets to the goal in 1 to 3 minutes without a fall`, () => {
+    for (const loud of [0.1, 0.6, 1]) for (const lag of [0, 0.3]) { const st = ride(level, 1, [{ lag, loud }]), p = st.players[0]; assert(st.done, `loud ${loud}, lag ${lag}: at ${st.car.d}`); assert.strictEqual(p.falls, 0); assert(p.goalT > 50 && p.goalT < 180, String(p.goalT)); }
+  });
+  test(`${name}: at every gap the right moment to hop lasts 0.25 s or longer at an ordinary loudness, 0.15 s when quiet, far longer when loud`, () => {
+    for (const [a, b] of level.gaps) { const v = pace(a), spare = (h) => (air(h) * v - (b - a)) / v; assert(spare(CONFIG.jump_small.value) + 28 / v > 0.15, `quiet at ${a}`); assert(spare(146) + 28 / v > 0.25, `normal at ${a}`); assert(spare(CONFIG.jump_big.value) > spare(CONFIG.jump_small.value) + 0.3); }
+  });
+  test(`${name}: stars lie on the road or over a gap; ducks and checkpoints on the road, checkpoints with room before the next thing`, () => {
+    const gap = (d, near = 0) => level.gaps.some(([a, b]) => d > a - near && d < b); assert.strictEqual(level.stars.length, 10);
+    for (const [d, off] of level.stars) assert(Math.abs(off) < road.width(d) / 2, `star at ${d}`);
+    for (const d of level.checkpoints) { assert(!gap(d, 250), `checkpoint at ${d}`); assert(!level.ducks.some(([at, rows]) => at > d - 80 && at - d < 250 || d > at && d < at + rows * 72 + 40), `ducks right after ${d}`); assert(Math.abs(road.bend(d + 60)) < 0.45, `bend at ${d}`); }
+    for (const [d, rows] of level.ducks) assert(!gap(d - 60) && !gap(d + rows * 72));
+  });
+  test(`${name}: from every checkpoint, standing still as after a fall, a quiet rider gets on to the next one`, () => {
+    level.checkpoints.forEach((d, k) => { const st = Ride.createStage(level, 1), go = rider(st, 0, { loud: 0.1, lag: 0.2 }), to = level.checkpoints[k + 1] || level.goal; Object.assign(st.car, { d, x: road.mid(d), check: k, go: true }); let f = 0;
+      while (st.car.d <= to && f++ < 60 * 60) { go(1 / 60); st.step(1 / 60); } assert(st.car.d > to && !st.players[0].falls, `from ${d}: ${st.players[0].falls} falls, at ${st.car.d}`); });
+  });
+  test(`${name}: nobody shouts, nothing rolls; "?" does not start it either`, () => {
+    const st = Ride.createStage(level, 1); st.command(0, "?"); for (let f = 0; f < 600; f++) st.step(1 / 60); assert.strictEqual(st.car.d, level.checkpoints[0]); assert.strictEqual(st.t, 0); assert.strictEqual(st.players[0].unknown, 1);
+    st.command(0, "action", 0.5); for (let f = 0; f < 60; f++) st.step(1 / 60); assert(st.car.d > 80);
+  });
+  test(`${name}: ducks nobody shouts at cost time but never close the road`, () => {
+    const seen = {}, st = ride(level, 1, [{ skip: "action" }], 200, seen); assert(st.done); assert(seen.bump >= level.ducks.length * 2, `bumped ${seen.bump} times`); assert(st.players[0].goalT > ride(level, 1, [{}]).players[0].goalT + 4);
+  });
+  test(`${name}: a louder 액션 clears ducks from farther away`, () => {
+    const gone = (loud) => { const st = Ride.createStage(level, 1); Object.assign(st.car, { d: level.ducks[0][0] - 190 }); st.command(0, "action", loud); return st.ducks.filter((k) => k.up).length; };
+    assert(gone(0) > 0); assert.strictEqual(gone(1), level.ducks[0][1] * level.ducks[0][2]); assert(gone(0) < gone(1));
+  });
+  test(`${name}: off the road or into a gap is one fall for everybody in it, and it goes on from the last checkpoint`, () => {
+    const st = Ride.createStage(level, 2), [a, b] = st.players; st.command(0, "right", 1); let f = 0; while (!a.falls && f++ < 600) st.step(1 / 60); assert.deepStrictEqual([a.falls, b.falls], [1, 1]); assert(st.car.x > road.width(st.car.d) / 2);
+    f = 0; while (a.dead > 0 && f++ < 600) st.step(1 / 60); assert(Math.abs(f / 60 - CONFIG.respawn.value) < 0.05); assert(Math.abs(st.car.d - level.checkpoints[0]) < 5 && Math.abs(st.car.x) < 1); assert.strictEqual(a.walk, 0);
+    const [g0] = level.gaps[0], k = level.checkpoints.filter((d) => d < g0).pop(), s2 = Ride.createStage(level, 1); Object.assign(s2.car, { d: g0 - 40, x: road.mid(g0), v: 200, go: true }); f = 0; while (!s2.players[0].falls && f++ < 120) s2.step(1 / 60);
+    assert.strictEqual(s2.players[0].falls, 1); while (s2.players[0].dead > 0) s2.step(1 / 60); assert(Math.abs(s2.car.d - k) < 5, `back at ${s2.car.d}, not ${k}`);
+  });
+  test(`${name}: two riders against each other go straight, together they turn sharper than one`, () => {
+    const turn = (ways) => { const st = Ride.createStage(level, 2); ways.forEach((w, i) => w && st.command(i, w, 0.2)); for (let f = 0; f < 45; f++) st.step(1 / 60); return st.car.x; };
+    assert(Math.abs(turn(["left", "right"])) < 1e-6); assert(turn(["right", ""]) > 20); assert(turn(["right", "right"]) > turn(["right", ""]) * 1.2); assert(turn(["left", ""]) < -20);
+  });
+  test(`${name}: two riders share the work and both arrive; a star goes to whoever shouted last`, () => {
+    const st = ride(level, 2, [{ skip: "action" }, { skip: "jump" }]), [a, b] = st.players; assert(st.done); assert.strictEqual(a.falls, 0); assert.strictEqual(a.goalT, b.goalT); assert.strictEqual(a.stars + b.stars, st.stars.filter((s) => s.by >= 0).length);
+    const one = Ride.createStage(level, 2); one.command(0, "jump", 0); one.command(1, "jump", 0); for (let f = 0; f < 240; f++) one.step(1 / 60); assert.deepStrictEqual(one.players.map((p) => p.stars), [0, 1]);
+  });
+  test(`${name}: the same ride on a slow computer (20 frames a second)`, () => {
+    const at = (dt) => { const st = Ride.createStage(level, 1); st.command(0, "jump", 0.5); for (let f = 0; f < Math.round(3 / dt); f++) st.step(dt); return st.car.d; }; assert(Math.abs(at(1 / 20) - at(1 / 120)) < 12, `${at(1 / 20)} ${at(1 / 120)}`);
   });
 });
 // 외친 말, with letters as wide as they are high

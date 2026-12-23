@@ -1,13 +1,13 @@
-// A whole game by voice, with real people's recordings: friend's word -> say it 3 times -> stage -> points, every round, no page error.
+// A whole game by voice, with real people's recordings: friend's word -> say it 3 times -> 달리기 -> the same words in 욕조 타기 -> points, every round, no page error.
 //   node tools/browser/match_test.js <folder of Speech Commands words> [speaker id] [folder for screenshots]
-// The folder is the unpacked speech_commands_test_set_v0.02 (stop/, no/, ... with <speaker>_nohash_<n>.wav). Needs playwright and ffmpeg.
+// ROUNDS=1 plays only the first round, STAGE=2 only 욕조 타기. The folder is the unpacked speech_commands_test_set_v0.02 (stop/, no/, ... with <speaker>_nohash_<n>.wav). Needs playwright and ffmpeg.
 const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const [REC, WHO = "4c6167ca", SHOTS] = process.argv.slice(2), ROOT = path.join(__dirname, "../..");
 const ROUNDS = +process.env.ROUNDS || 99;
 // per action: the word at the start and the word the friend gives, written in IPA; held words are stretched so that they last
-const WORDS = { jump: ["stɑp", "ʌp"], right: ["noʊ", "goʊ"], left: ["jɛs", "lɛft"], butt: ["raɪt", "daʊn"] };
+const WORDS = { jump: ["stɑp", "ʌp"], right: ["noʊ", "goʊ"], left: ["jɛs", "lɛft"], action: ["raɪt", "daʊn"] };
 const FILE = { "stɑp": "stop", "lɛft": "left", "noʊ": "no", "goʊ": "go", "jɛs": "yes", "ʌp": "up", "raɪt": "right", "daʊn": "down" };
-const IDS = ["jump", "right", "left", "butt"], ACT = { 점프: "jump", 오른쪽: "right", 왼쪽: "left", 박치기: "butt" };
+const IDS = ["jump", "right", "left", "action"], ACT = { 점프: "jump", 오른쪽: "right", 왼쪽: "left", 액션: "action" };
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 
 function recordings(word, held) {      // every take of this speaker as raw 48 kHz floats, silence trimmed
@@ -42,6 +42,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const shot = (n) => (SHOTS ? pg.screenshot({ path: path.join(SHOTS, `voice_${n}.png`) }) : null), text = (s) => pg.$eval(s, (e) => e.innerText.replace(/\s*\n\s*/g, " | ")).catch(() => "");
   const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(0).padStart(4) + "s";
   if (process.env.PLAN) await pg.evaluate((o) => { Match.plan = () => o; }, process.env.PLAN.split(",").map(Number));   // e.g. PLAN=1,0,3,2: which action changes in which round
+  for (let n = +process.env.STAGE || 0; n > 0; n--) await pg.click("#pick");
   await pg.click("#b2");
   let k = 0, taught = 0;
   for (let round = 0; round < ROUNDS; round++) {
@@ -66,8 +67,25 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     const judged = await pg.evaluate(() => Object.keys(__uaak.bank.bank)); if (judged.length !== 4) throw new Error("the judge knows " + judged);
     if (!round) { await pg.evaluate((w) => __say(w, 1), now.jump); await pg.waitForTimeout(900); await shot("ready"); console.log(at(), "   ready card heard:", await text("#tres")); }
     await pg.click("#b1");
+    const did = { jump: 0, right: 0, left: 0, action: 0 }, shown = new Set(), kinds = await pg.evaluate(() => __uaak.match.stages);
+    for (let leg = 0; leg < kinds; leg++) {
+      const kind = await pg.evaluate(() => __uaak.stage.kind); await (kind === "ride" ? ride : run)(round, did, shown);
+      console.log(at(), `   ${kind}:`, await pg.evaluate(() => { const r = __uaak.stage.results()[0]; return `${r.sec.toFixed(1)} s, ${r.stars} stars, ${r.falls} falls`; }));
+      if (leg + 1 < kinds) {                // the same words, another stage: nothing to say three times again
+        await pg.waitForSelector(".test"); if (await pg.$(".dots")) throw new Error("the second stage must not ask to follow along again");
+        if (!round) { await pg.evaluate((w) => __say(w, 1), now.action); await pg.waitForTimeout(900); await shot("between"); console.log(at(), "   between:", await text("#card")); }
+        await pg.click("#b1");
+      }
+    }
+    for (const a of IDS) if (did[a] > 1 && !shown.has(now[a])) errs.push(`"${now[a]}" was said ${did[a]} times and never showed on the stage: ${[...shown].join(" ")}`);      // 외친 말
+    await pg.waitForSelector(".sheet"); await pg.waitForTimeout(200); if (!round) await shot("score");
+    console.log(at(), "   said", JSON.stringify(did), "| shown", [...shown].join(" "), "|", await text("#card"));
+    const over = /최종/.test(await pg.innerText("#b1")); await pg.click("#b1");
+    if (over) { await shot("final"); console.log(at(), "   " + (await text("#card"))); break; }
+  }
+  async function run(round, did, shown) {
     // the stage, by voice only: walk, let go before an edge (x, the speed it takes), jump; 박치기 at the crates
-    const edges = [[900, 110], [1780, 190], [2354, 60]], from = Date.now(), did = { jump: 0, right: 0, left: 0, butt: 0 }; let pic = false, traced = 0, last = ""; const shown = new Set();
+    const edges = [[900, 110], [1780, 190], [2354, 60]], from = Date.now(); let pic = false, traced = 0, last = "";
     for (;;) {
       const s = await pg.evaluate(() => ({ mode: __uaak.mode, x: __uaak.P.x, vx: __uaak.P.vx, g: __uaak.P.ground, dead: __uaak.P.dead, crates: __uaak.stage.crates.filter((c) => !c.broken).length, saying: __saying(), voice: __uaak.engine.inVoice, words: __uaak.shouts.list.map((w) => w.text) }));
       if (s.mode !== "play") break;
@@ -81,17 +99,34 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       else if (e === 2 && !s.g && last === "jump") await say("right", 2.2);      // onto the step
       else if (e === 2 && s.g && d < 100) await say("jump", 4);
       else if (!s.g || (s.voice && d > s.vx * 0.34)) { /* let the last sound end (a jump comes straight after the walking sound) */ }
-      else if (s.crates && s.x > 1370 && s.x < 1500) await say("butt", 1);
+      else if (s.crates && s.x > 1370 && s.x < 1500) await say("action", 1);
       else if (d < s.vx * 0.4 && s.vx > edges[e][1]) await say("jump", 4);
       else if (d < 90) await say("left", 2);            // too slow for the gap: back up and run again
       else await say("right", 2.2);
       await pg.waitForTimeout(25);
     }
-    for (const a of IDS) if (did[a] > 1 && !shown.has(now[a])) errs.push(`"${now[a]}" was said ${did[a]} times and never showed on the stage: ${[...shown].join(" ")}`);      // 외친 말
-    await pg.waitForSelector(".sheet"); await pg.waitForTimeout(200); if (!round) await shot("score");
-    console.log(at(), "   said", JSON.stringify(did), "| shown", [...shown].join(" "), "|", await text("#card"));
-    const over = /최종/.test(await pg.innerText("#b1")); await pg.click("#b1");
-    if (over) { await shot("final"); console.log(at(), "   " + (await text("#card"))); break; }
+  }
+  // 욕조 타기, by voice only: a word understood LATE seconds after it starts; a held one is let go when the road no longer needs it, and before a hop
+  async function ride(round, did, shown) {
+    const LATE = 0.3, from = Date.now(); let way = 0, wait = 0, pic = false;
+    for (;;) {
+      const s = await pg.evaluate(([way, late]) => { const st = __uaak.stage, c = st.car, gap = st.level.gaps.find(([a]) => a > c.d), n = __uaak.mode === "play" ? Ride.pilot(st, late, way) : {};
+        return { mode: __uaak.mode, d: c.d, dead: c.dead, go: c.go, last: c.last, z: c.z, ...n, gap: gap ? (gap[0] - c.d) / Math.max(120, c.v) : 99, saying: __saying(), voice: __uaak.engine.inVoice, words: __uaak.shouts.list.map((w) => w.text) }; }, [way, LATE]);
+      if (s.mode !== "play") break;
+      s.words.forEach((w) => shown.add(w));
+      if (Date.now() - from > 300000) throw new Error("stuck on the road at d = " + s.d);
+      if (s.d > 1100 && s.words.length && !pic) { pic = true; await shot("ride" + (round + 1)); }
+      const say = async (a, gain) => { did[a]++; await pg.evaluate(([w, k, g]) => __say(w, k, g), [now[a], k++, gain]); wait = Date.now() + 350; };
+      if (!s.saying) way = 0;
+      if (s.dead > 0 || s.last) { if (s.saying) await pg.evaluate(() => __hush()); }
+      else if (way) { if (s.steer !== way || s.gap < 0.95 || s.action) { way = 0; await pg.evaluate(() => __hush()); } }
+      else if (s.saying || s.voice || Date.now() < wait) { /* let the last sound end */ }
+      else if (!s.go) await say("action", 1);
+      else if (s.gap < 0.6 && !s.z) await say("jump", 3);
+      else if (s.action) await say("action", 2);
+      else if (s.steer && s.gap > 1.2) { way = s.steer; await say(way > 0 ? "right" : "left", 2); }
+      await pg.waitForTimeout(25);
+    }
   }
   // back to the first screen: the follow-along of the last words is kept, only a new word is asked for
   const kept = await pg.evaluate(() => { document.getElementById("home").click(); return { words: __uaak.SOUNDS.map((s) => s.key), saved: Object.keys(JSON.parse(localStorage.getItem("uaak-follow-v2")).bank) }; });

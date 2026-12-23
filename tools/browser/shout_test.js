@@ -30,7 +30,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       const S = __uaak, draw = Shout.draw, out = [], cv = document.getElementById("game"), cx = cv.getContext("2d"); Friends.step = () => {};
       let now = performance.now(), queue = []; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100));      // the page's next frame already waits in the new queue
       const go = (frames, dt = 1000 / 60) => { while (frames--) { now += dt; const q = queue; queue = []; q.forEach((f) => f(now)); } };
-      const said = [[["뿡", "jump"], ["코딱지", "jump"], ["꽥", "jump"], ["메롱", "jump"]], [["우와~", "right"], ["뿡", "butt"], ["에이~", "left"], ["꾸엑", "jump"]]];
+      const said = [[["뿡", "jump"], ["코딱지", "jump"], ["꽥", "jump"], ["메롱", "jump"]], [["우와~", "right"], ["뿡", "action"], ["에이~", "left"], ["꾸엑", "jump"]]];
       for (const at of [330, 620, 1440, 2330]) for (const set of said) {
         S.stage.players.forEach((p, i) => { S.hush(i); Object.assign(p, { x: at - i * 55, y: 414, vx: 0, vy: 0, dead: 0, walk: 0, dash: 0 }); }); go(100);
         set.forEach(([w, id], i) => S.shout(i, id, 1, w)); go(18);
