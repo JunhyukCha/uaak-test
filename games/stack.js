@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   const { add, W } = root.Mini || require("../mini.js");
-  const N = { base: 470, h: 28, w: 128, rail: 62, speed: [110, 200], swing: 34, beat: 1.7, sway: 34, fall: 1500, need: 10, hold: 0.62, calm: 3.5 };        // hold: how much of a box may hang over before it slides off
+  const N = { base: 470, h: 28, w: 128, rail: 62, speed: [150, 260], swing: 34, beat: 1.7, sway: 34, fall: 1500, need: 10, hold: 0.62, calm: 3.5 };        // hold: how much of a box may hang over before it slides off
   const LOOKS = ["#ff9fb2", "#ffd23f", "#7fd6a0", "#6fcdf0", "#ff9a3c", "#b48cff"];
   add({
     id: "stack", name: "탑 쌓기", tip: "흔들리는 상자를 탑 바로 위에서 떨어뜨려요!", does: { jump: "쿵! 탑 바로 세우기", right: "오른쪽", left: "왼쪽", action: "떨어뜨리기" }, fast: 48, limit: 100, clear: true, oops: "와르르", share: true,
@@ -18,7 +18,7 @@
         },
         step(dt) {
           clock += dt; calm = Math.max(0, calm - dt); slam = Math.max(0, slam - dt * 4); if (!drop) crane.load = Math.max(0, crane.load - dt);
-          for (const p of g.players) crane.x = g.clamp(crane.x + p.walk * g.mix(...N.speed, p.loud) * dt / Math.sqrt(g.count), 90, W - 90);
+          for (const p of g.players) crane.x = g.clamp(crane.x + p.walk * g.mix(...N.speed, p.loud) * g.soft(p) * dt / Math.sqrt(g.count), 90, W - 90);
           for (const j of junk) { j.vy += 1300 * dt; j.x += j.vx * dt; j.y += j.vy * dt; j.a += j.va * dt; } while (junk.length && junk[0].y > 900) junk.shift();
           if (!drop) return;
           drop.vy += N.fall * dt; drop.y += drop.vy * dt; if (drop.y < topY()) return;

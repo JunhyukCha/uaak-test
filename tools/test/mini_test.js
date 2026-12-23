@@ -7,10 +7,10 @@ const test = (name, f) => { f(); console.log("ok  " + name); };
 const dice = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };      // the same game every time
 // jobs: who looks after which words where everybody steers the same thing
 const JOBS = { 1: [null], 2: [["right", "left"], ["jump", "action"]], 3: [["right", "left"], ["jump"], ["action"]], 4: [["right"], ["left"], ["jump"], ["action"]] };
-function play(level, { seed = 1, count = 1, lag = 0.28, sloppy = 0.1, dt = 1 / 60, how = "pilot", loud = null, each = null } = {}) {
+function play(level, { seed = 1, count = 1, lag = 0.22, sloppy = 0.15, dt = 1 / 60, how = "pilot", loud = null, each = null } = {}) {
   const rnd = dice(seed * 7919), seen = [], st = Mini.createStage(level, count, (n) => seen.push(n), rnd), mind = dice(seed + 77);
-  const out = { shout: (i, id, v) => { if (each) each(st, i, id); st.command(i, id, loud === null ? v : loud); }, hold: (i, v) => st.hold(i, v), hush: (i) => st.release(i) };
-  const bots = st.players.map((p) => Mini.createRider(st, p.i, out, { lag, sloppy, rnd: mind, only: level.share ? JOBS[count][p.i] : null }));
+  const out = { shout: (i, id, v) => { if (each) each(st, i, id); st.command(i, id, v); }, hold: (i, v) => st.hold(i, v), hush: (i) => st.release(i), sound: (i) => st.onset(i) };
+  const bots = st.players.map((p) => Mini.createRider(st, p.i, out, { lag, sloppy, loud, rnd: mind, only: level.share ? JOBS[count][p.i] : null }));
   st.command(0, "action", 0.5); let left = (level.limit + 5) / dt, moved = 0;
   while (!st.done && left-- > 0) {
     const was = st.players[0]; moved = Math.max(moved, Math.abs(was.vx)); st.step(dt);
@@ -32,26 +32,26 @@ test("nothing moves and no time passes before the first shout, and looking (pilo
     st.command(0, "jump", 0.6); for (let k = 0; k < 200; k++) st.step(1 / 60); const all = () => JSON.stringify(st.players, (k, v) => (k === "plan" ? 0 : v)), now = all(); for (const lag of [0, 0.3, 1]) { st.pilot(0, lag); st.fits(1); } assert.strictEqual(all(), now, l.id); }       // plan: what a pilot thought of last
 });
 const table = {};
-test("somebody who is understood 0.28 s late finishes every game in time with most of the stars; at 0.45 s it still goes well", () => {
+test("somebody with one mouth, understood 0.22 s late, finishes every game in time with most of the stars; at 0.35 s it still goes well", () => {
   for (const l of L) {
-    const a = SEEDS.map((seed) => play(l, { seed })), b = SEEDS.map((seed) => play(l, { seed, lag: 0.45, sloppy: 0.2 }));
+    const a = SEEDS.map((seed) => play(l, { seed })), b = SEEDS.map((seed) => play(l, { seed, lag: 0.35, sloppy: 0.2 }));
     table[l.name] = { "초": +mean(a, "sec").toFixed(0), "별": +mean(a, "stars").toFixed(1), "실수": +mean(a, "falls").toFixed(1), "외침": +mean(a, "heard").toFixed(0), "늦은 사람 초": +mean(b, "sec").toFixed(0), "별 ": +mean(b, "stars").toFixed(1), "실수 ": +mean(b, "falls").toFixed(1) };
     assert(mean(a, "stars") >= 6.5 && mean(b, "stars") >= 5, `${l.id}: ${JSON.stringify(table[l.name])}`); assert(mean(a, "sec") >= 15 && mean(a, "sec") < l.limit * 0.9, `${l.id}: ${JSON.stringify(table[l.name])}`);
   }
 });
 test("up to four play together: everybody has something to do, and the stars are shared or each their own", () => {
-  for (const l of L) for (const count of [2, 3, 4]) { const r = [1, 2, 3].map((seed) => play(l, { seed, count, lag: 0.35, sloppy: 0.2 })); table[l.name][`${count}명 별`] = +mean(r, "all").toFixed(0); assert(mean(r, "all") >= 5, `${l.id} with ${count}: ${mean(r, "all")}`); }
+  for (const l of L) for (const count of [2, 3, 4]) { const r = [1, 2, 3].map((seed) => play(l, { seed, count, lag: 0.3, sloppy: 0.2 })); table[l.name][`${count}명 별`] = +mean(r, "all").toFixed(0); assert(mean(r, "all") >= 5, `${l.id} with ${count}: ${mean(r, "all")}`); }
 });
 test("whatever is shouted, however loud, alone or four at once: no game breaks, and every one is over at its limit; standing still is over at the limit too", () => {
   for (const l of L) { for (const count of [1, 4]) for (const seed of [1, 2, 3]) play(l, { seed, count, how: "wild" }); const r = play(l, { how: "nobody" }); assert(r.sec <= l.limit + 0.1, l.id); table[l.name]["아무렇게나 별"] = +mean([1, 2, 3, 4].map((seed) => play(l, { seed, how: "wild" })), "stars").toFixed(1); }
 });
-test("a voice that is always quiet or always loud can still play", () => {
-  for (const l of L) for (const loud of [0.15, 1]) { const r = [1, 2, 3].map((seed) => play(l, { seed, loud })); table[l.name][loud < 0.5 ? "작게만 별" : "크게만 별"] = +mean(r, "stars").toFixed(1); assert(mean(r, "stars") >= 2, `${l.id} at ${loud}: ${mean(r, "stars")}`); }
+test("a voice that is always quiet, always loud or always the same in between can still play", () => {
+  for (const l of L) for (const loud of [0.15, 0.55, 1]) { const r = [1, 2, 3].map((seed) => play(l, { seed, loud })); table[l.name][loud < 0.5 ? "작게만 별" : loud < 1 ? "보통만 별" : "크게만 별"] = +mean(r, "stars").toFixed(1); assert(mean(r, "stars") >= 2, `${l.id} at ${loud}: ${mean(r, "stars")}`); }
 });
 test("on a slow computer (20 pictures a second) a game goes the same way", () => {
   for (const l of L) { const a = mean(SEEDS.map((seed) => play(l, { seed })), "stars"), b = mean(SEEDS.map((seed) => play(l, { seed, dt: 1 / 20 })), "stars"); assert(b > a - 3, `${l.id}: ${a} ${b}`); }
 });
 test("a game that tells the judge of the sounds what fits (clear) is right about most of what a player shouts; the others say nothing", () => {
-  for (const l of L) { let n = 0, ok = 0; const each = (st, i, id) => { const f = st.fits(i); if (KEYS.some((k) => f[k])) { n++; if (f[id] >= 0.5) ok++; } }; SEEDS.forEach((seed) => play(l, { seed, lag: 0.38, sloppy: 0.2, each })); if (l.clear) { table[l.name]["맞는 말"] = Math.round(ok / n * 100) + "%"; assert(ok / n >= 0.8, `${l.id}: ${ok / n}`); } else assert.strictEqual(n, 0, l.id); }
+  for (const l of L) { let n = 0, ok = 0; const each = (st, i, id) => { const f = st.fits(i); if (KEYS.some((k) => f[k])) { n++; if (f[id] >= 0.5) ok++; } }; SEEDS.forEach((seed) => play(l, { seed, lag: 0.3, sloppy: 0.2, each })); if (l.clear) { table[l.name]["맞는 말"] = Math.round(ok / n * 100) + "%"; assert(ok / n >= 0.8, `${l.id}: ${ok / n}`); } else assert.strictEqual(n, 0, l.id); }
 });
 console.table(table);

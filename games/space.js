@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   const { add, W, H } = root.Mini || require("../mini.js");
-  const N = { turn: 120, push: [120, 260], drag: 0.55, most: 260, reach: 460, cone: 17, wide: 13, cool: 0.35, big: 46, small: 26, speed: [26, 60], bigs: 10, atOnce: 3, back: 1 };       // cone: the shot bends this many degrees towards a rock; wide: more for a loud one
+  const N = { turn: 150, push: [120, 260], drag: 0.55, most: 260, reach: 460, cone: 17, wide: 13, cool: 0.35, big: 46, small: 26, speed: [26, 60], bigs: 10, atOnce: 3, back: 1 };       // cone: the shot bends this many degrees towards a rock; wide: more for a loud one
   add({
     id: "space", name: "우주 청소", tip: "떠다니는 돌을 모두 쏴서 치워요!", does: { jump: "엔진", right: "오른쪽 돌기", left: "왼쪽 돌기", action: "발사" }, fast: 42, limit: 100, oops: "쾅",
     make(g) {
@@ -21,7 +21,7 @@
         },
         step(dt) {
           for (const p of g.players) { p.cool -= dt; p.safe -= dt; p.burn = Math.max(0, p.burn - dt); if (p.out) { p.out = Math.max(0, p.out - dt); if (!p.out) Object.assign(p, { x: W / 2, y: H / 2, vx: 0, vy: 0, safe: 2 }); continue; }
-            p.a += p.walk * N.turn * Math.PI / 180 * dt; const d = Math.exp(-N.drag * dt), v = Math.hypot(p.vx, p.vy), k = v > N.most ? N.most / v : 1; p.vx *= d * k; p.vy *= d * k; p.x += p.vx * dt; p.y += p.vy * dt; wrap(p, 24); }
+            p.a += p.walk * N.turn * g.soft(p) * Math.PI / 180 * dt; const d = Math.exp(-N.drag * dt), v = Math.hypot(p.vx, p.vy), k = v > N.most ? N.most / v : 1; p.vx *= d * k; p.vy *= d * k; p.x += p.vx * dt; p.y += p.vy * dt; wrap(p, 24); }
           for (const r of rocks) { r.x += r.vx * dt; r.y += r.vy * dt; r.a += r.spin * dt; wrap(r, r.r); if (r.x < 0 || r.x > W) r.vx += (r.x < 0 ? 40 : -40) * dt; if (r.y < 0 || r.y > H) r.vy += (r.y < 0 ? 40 : -40) * dt;       // never along the edge, where nobody sees it
             for (const p of g.players) if (!p.out && p.safe <= 0 && Math.hypot(r.x - p.x, r.y - p.y) < r.r + 17) { p.out = N.back; g.fx("boom", p, { x: p.x, y: p.y, color: "#ff9a3c" }); g.oops(p, p.x, p.y - 20); } }
           for (const b of beams) b.t -= dt; while (beams.length && beams[0].t <= 0) beams.shift();
@@ -29,7 +29,7 @@
         },
         pilot(p, lag) {
           if (p.out) return {}; let best = null, least = 1e9; for (const r of rocks) { const d = Math.hypot(r.x - p.x, r.y - p.y) - r.r, c = d + Math.abs(off(p, r)) * 120; if (r.x > 0 && r.x < W && r.y > 0 && r.y < H && c < least) { least = c; best = r; } }
-          if (!best) return {}; const d = Math.hypot(best.x - p.x, best.y - p.y) - best.r, a = off(p, { x: best.x + best.vx * lag, y: best.y + best.vy * lag }) - p.walk * N.turn * Math.PI / 180 * Math.min(lag, 0.12);
+          if (!best) return {}; const d = Math.hypot(best.x - p.x, best.y - p.y) - best.r, a = off(p, { x: best.x + best.vx * lag, y: best.y + best.vy * lag }) - p.walk * N.turn * g.soft(p) * Math.PI / 180 * 0.2;
           if (Math.abs(a) < 0.3) return d < N.reach - 20 ? { action: 0.6 } : { jump: 0.4 }; return { steer: Math.sign(a) };
         },
         under(A) { const { C, v } = A; A.fill("#2b2745"); for (let i = 0; i < 90; i++) A.disc(v.x + ((i * 137.5) % 1) * v.w + (i * 211) % Math.ceil(v.w), v.y + (i * 167) % Math.ceil(v.h), 1.5 + (i % 3), i % 5 ? "#6f68a8" : C.sun, 0); A.disc(600, 110, 54, "#ff9fb2", 4); A.oval(600, 110, 92, 18, null, 9, -0.3); A.oval(600, 110, 92, 18, null, 4, -0.3, C.sun); if (A.v.w > W + 20 || A.v.h > H + 100) A.box(-6, -6, W + 12, H + 12, 18, null, 4, "#575085"); },

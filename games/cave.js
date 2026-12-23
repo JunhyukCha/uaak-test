@@ -3,8 +3,8 @@
   "use strict";
   const { add, GY, R } = root.Mini || require("../mini.js"), S = root.Stage || require("../stage.js");
   const N = { glow: 64, light: [150, 400], fade: 1.5, flash: 620, wake: 0.75, hear: 280, bat: 150, scare: 520 };        // how far one sees without a sound and with a small and a big one; how loud is too loud, and how near a bat has to be to hear it
-  const LEVEL = { ground: [[-600, 520], [620, 1130], [1240, 1560], [1680, 2150], [2270, 2900], [3020, 3420], [3560, 4050], [4170, 4460], [4590, 5700]], blocks: [[800, 960, 80], [1840, 1990, 110], [2520, 2680, 90], [3760, 3880, 80], [3880, 4000, 150], [4900, 5040, 100]], crates: [], signs: [], goal: 5200, checkpoints: [60, 660, 1270, 1710, 2300, 3060, 3600, 4200, 4630],
-    stars: [[460, 110], [570, 140], [880, 120], [1420, 30], [1915, 150], [2600, 130], [2960, 140], [3490, 150], [3940, 190], [4970, 140]] };
+  const LEVEL = { ground: [[-600, 520], [605, 1130], [1215, 1560], [1645, 2150], [2235, 2900], [2985, 3420], [3510, 4050], [4135, 4460], [4545, 5700]], blocks: [[800, 960, 80], [1840, 1990, 90], [2520, 2680, 80], [3760, 3880, 70], [3880, 4000, 130], [4900, 5040, 100]], crates: [], signs: [], goal: 5200, checkpoints: [60, 660, 1270, 1710, 2300, 3060, 3600, 4200, 4630],
+    stars: [[460, 110], [562, 130], [880, 120], [1420, 30], [1915, 130], [2600, 120], [2942, 130], [3465, 130], [3940, 170], [4970, 140]] };
   add({
     id: "cave", name: "깜깜한 동굴", tip: "소리를 내야 앞이 보여요. 너무 크면 박쥐가 깨요!", does: { jump: "점프", right: "오른쪽", left: "왼쪽", action: "번쩍! 박쥐 쫓기" }, fast: 36, limit: 110, clear: true, scene: 5,
     make(g) {
@@ -29,8 +29,12 @@
         focus: () => ({ x: g.players[0].x + 120 }),
         pilot(p, lag) {
           if (p.dead > 0) return {}; if (p.goalT) return {}; if (bats.some((b) => b.state === "awake" && Math.hypot(b.x - p.x, b.y - p.y) < 360)) return { action: 0.6, steer: p.walk };
-          const x = p.x + Math.max(0, p.vx) * lag, edge = LEVEL.ground.some(([, b]) => b > p.x && b - x < 62), wall = LEVEL.blocks.some(([a]) => a > p.x && a - x < 92);
-          return { steer: 1, loud: 0.4, jump: p.ground && (edge ? 0.6 : wall ? 0.65 : 0) };
+          if (!p.ground) return p.vx < 200 || p.walk ? { steer: 1, loud: 0.4 } : {};
+          // One mouth: the walking sound has to stop before 점프 can be said, and the blob slides on meanwhile. So let go early, and say it when the edge is near.
+          const ahead = (list, near) => Math.min(...list.filter((v) => v > p.x + near).map((v) => v - p.x)), edge = ahead(LEVEL.ground.map(([, b]) => b), 0), wall = ahead(LEVEL.blocks.map(([a]) => a), 0) - R, d = Math.min(edge, wall), v = Math.max(0, p.vx);
+          if (edge < wall && (p.walk < 0 ? edge < 150 : edge < 60 && v < 110)) return { steer: -1, loud: 0.3 };       // too slow for the gap: back up and run again
+          if (d - v * lag < (p.walk ? 34 + v * 0.22 : 40)) return { jump: 0.65, steer: 1, loud: 0.4 };
+          return p.walk || v < 170 ? { steer: 1, loud: 0.4 } : {};
         },
         under(A) { const { v } = A; A.fill("#4b4470"); for (let i = -1; i < 9; i++) { const X = Math.floor(v.x * 0.5 / 190) * 190 + i * 190 + v.x * 0.5; A.poly([[X, v.y - 10], [X + 60, 90 + (i & 1) * 50], [X + 110, v.y - 10]], "#5d5588", 0); A.oval(X + 40, GY + 10, 120, 90, "#5d5588", 0); } },
         over(A, t) {

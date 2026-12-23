@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   const { add, W } = root.Mini || require("../mini.js");
-  const N = { sea: 170, shallow: 235, deep: 485, boat: [110, 230], sink: 330, pull: 400, wait: 2.6, bite: 2, need: 10, near: 30 };       // where the water starts; how deep a small and a big voice go; speeds; seconds the hook waits and a fish holds on; fish until it is over
+  const N = { sea: 170, shallow: 235, deep: 485, more: [60, 200], boat: [130, 260], sink: 330, pull: 400, wait: 2.6, bite: 2, need: 10, near: 30 };       // where the water starts; how deep a small and a big voice go, and how much deeper with another shout; speeds; seconds the hook waits and a fish holds on; fish until it is over
   const KIND = { small: { y: [240, 330], v: 70, stars: 1, size: 0.8, color: "#ff9a3c" }, blue: { y: [330, 420], v: 55, stars: 1, size: 1, color: "#5fd0b5" }, gold: { y: [455, 480], v: 85, stars: 2, size: 1.15, color: "#ffd23f" }, boot: { y: [290, 430], v: 26, stars: 0, size: 1, color: "#8a5a2b" } };
   add({
     id: "fishing", name: "낚시", tip: "크게 외치면 깊이 내려가요. 물면 얼른 당기세요!", does: { jump: "당기기", right: "오른쪽", left: "왼쪽", action: "낚싯줄 내리기" }, fast: 50, limit: 100, oops: "장화",
@@ -16,6 +16,7 @@
         cmd(p, id, loud) {
           const L = p.line;
           if (id === "action" && L.state === "in") { Object.assign(L, { state: "down", y: N.sea, to: g.mix(N.shallow, N.deep, loud), t: 0 }); g.fx("splash", p, { x: p.x + 30, y: N.sea }); }
+          else if (id === "action" && (L.state === "down" || L.state === "wait")) { L.state = "down"; L.to = Math.min(N.deep, Math.max(L.to, L.y) + g.mix(...N.more, loud)); g.fx("tick", p, { f: 300 }); }       // once more: deeper still, so that a quiet voice gets down there too
           else if (id === "jump" && L.state !== "in" && L.state !== "up") { L.state = "up"; if (L.fish) g.fx("jump", p, 0.7); }
         },
         step(dt) {
@@ -26,7 +27,7 @@
           }
           for (const p of g.players) {
             const L = p.line, hx = p.x + 30;
-            if (p.walk && (L.state === "in" || L.state === "up")) p.x = g.clamp(p.x + p.walk * g.mix(...N.boat, p.loud) * dt, 40, W - 70);
+            if (p.walk && (L.state === "in" || L.state === "up")) p.x = g.clamp(p.x + p.walk * g.mix(...N.boat, p.loud) * Math.max(0.4, g.soft(p)) * dt, 40, W - 70);
             if (L.state === "down") { L.y = Math.min(L.to, L.y + N.sink * dt); if (L.y >= L.to) { L.state = "wait"; L.t = N.wait; } }
             else if (L.state === "wait") { L.t -= dt; if (L.t <= 0) L.state = "up"; }
             else if (L.state === "bite") { L.t -= dt; if (L.t <= 0) free(p, L.fish, L.fish.kind !== "boot"); }
@@ -42,7 +43,7 @@
           }
         },
         pilot(p, lag) {
-          const L = p.line, hx = p.x + 30; if (L.state === "bite") return { jump: L.fish.kind !== "boot" && 0.6 }; if (L.state !== "in") return {};
+          const L = p.line, hx = p.x + 30; if (L.state === "bite") return { jump: L.fish.kind !== "boot" && 0.6 }; if (L.state === "wait" && fish.some((f) => f.kind !== "boot" && !f.on && !f.gone && f.y > L.y + 34 && Math.abs(f.x + f.way * f.v * (lag + 0.4) - hx) < 40)) return { action: 0.3 }; if (L.state !== "in") return {};
           let best = null, least = 1e9;
           for (const f of fish) { if (f.kind === "boot" || f.on || f.gone > 0 || f.flee) continue; const t = lag + (f.y - N.sea) / N.sink + 0.25, x = f.x + f.way * f.v * t; if (x < 60 || x > W - 50) continue; const far = Math.abs(x - hx); if (far < least) { least = far; best = { x, f }; } }
           if (!best) return { steer: hx > W / 2 ? -1 : 1, loud: 0.2 };

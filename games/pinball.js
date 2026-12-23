@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   const { add } = root.Mini || require("../mini.js");
-  const N = { left: 190, right: 530, top: 74, bottom: 540, ball: 13, gravity: 420, fast: 620, flip: 640, spring: [430, 640], save: 1.2, nudge: 170, rest: 1.4, len: 84, near: [30, 48], pull: [150, 520], lazy: 1 };       // slow on purpose: a word is understood 0.2 seconds late. near: how close the ball has to come to a light, and to one of the last two; pull: those two draw the ball in from this far, this hard; lazy: seconds the ball may lie still
+  const N = { left: 190, right: 530, top: 74, bottom: 540, ball: 13, gravity: 420, fast: 620, flip: 640, spring: [430, 640], save: 1.2, nudge: 170, rest: 1.4, len: 84, near: [34, 54], pull: [170, 700], lazy: 1 };       // slow on purpose: a word is understood 0.2 seconds late. near: how close the ball has to come to a light, and to one of the last two; pull: those two draw the ball in from this far, this hard; lazy: seconds the ball may lie still
   add({
     id: "pinball", name: "핀볼", tip: "공이 내려오기 조금 전에 외쳐요. 불을 다 켜면 끝!", does: { jump: "가운데 용수철", right: "오른쪽 막대", left: "왼쪽 막대", action: "기계 흔들기" }, fast: 50, limit: 100, share: true, oops: "빠짐",
     make(g) {

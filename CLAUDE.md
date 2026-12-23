@@ -91,7 +91,7 @@
 
 빌드 과정 없음. `python3 -m http.server`로 열면 됨. 기록은 브라우저 콘솔의 `__uaak.log`. 규칙 시험은 `node tools/test/rules_test.js`(1초), 작은 게임은 `node tools/test/mini_test.js [이름]`(모두 20초), 목소리로 한 게임 끝까지는 `tools/browser/match_test.js`, 욕조 타기 화면은 `tools/browser/ride_test.js`, 골라 하기와 작은 게임 화면은 `tools/browser/games_test.js`(35초).
 
-**작은 게임 더하기:** `games/이름.js` 하나를 만들고 `index.html`의 `<!-- games -->` 목록에 한 줄 넣으면 끝. 골라 하기, 판, 점수에 저절로 들어감. `Mini.add({ id, name, tip, does, fast, limit, oops, make(g) })`에서 `make`가 규칙(`cmd`, `step`), 잘하는 사람의 다음 말(`pilot`), 그림(`under`, `over`)을 줌. 쓸 수 있는 것은 `mini.js` 맨 위 설명에. 그다음 `node tools/test/mini_test.js 이름`이 끝까지 되는지, 늦게 외쳐도, 작게만·크게만 외쳐도, 4명이어도 되는지 봐 줌.
+**작은 게임 더하기:** `games/이름.js` 하나를 만들고 `index.html`의 `<!-- games -->` 목록에 한 줄 넣으면 끝. 골라 하기, 판, 점수에 저절로 들어감. `Mini.add({ id, name, tip, does, fast, limit, oops, make(g) })`에서 `make`가 규칙(`cmd`, `step`), 잘하는 사람의 다음 말(`pilot`), 그림(`under`, `over`)을 줌. 쓸 수 있는 것은 `mini.js` 맨 위 설명에. 그다음 `node tools/test/mini_test.js 이름`이 끝까지 되는지, 늦게 외쳐도, 작게만·크게만 외쳐도, 4명이어도 되는지 봐 줌. 시험하는 사람은 입이 하나라 끌던 소리를 멈춰야 다음 말을 함(시간은 실제 녹음으로 잰 값). 조준하거나 자리를 맞추는 움직임에는 `g.soft(p)`를 곱해서, 짧게 외치면 조금만 움직이게.
 
 **긴 스테이지 더하기:** `ride.js`처럼 규칙 파일 하나(`createStage`가 `command`, `onset`, `hold`, `release`, `step`, `players`, `results`를 줌)와 그림 파일 하나를 만들고, `game.js`의 `GAMES`, `RULES`, `LOOKS`에 넣으면 됨. 어느 쪽이든 소리 판정, 말 바꾸기, 점수는 손대지 않아도 됨.
 

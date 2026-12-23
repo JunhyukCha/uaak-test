@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
   const { add } = root.Mini || require("../mini.js");
-  const N = { turn: 62, hit: [170, 660], roll: 1.15, stop: 16, lob: [110, 360], air: 0.8, ball: 15, cup: 24, catch: 460, par: 3, most: 7 };        // turn: degrees a second; par: strokes that still give two stars
+  const N = { turn: 90, hit: [170, 660], roll: 1.15, stop: 16, lob: [110, 360], air: 0.8, ball: 15, cup: 24, catch: 460, par: 3, most: 7 };        // turn: degrees a second, once the sound has gone on for a while; par: strokes that still give two stars
   // walls and water: [x, y, w, h]; the field is 40..680 by 60..480
   const HOLES = [
     { tee: [140, 270], cup: [560, 270], walls: [], water: [], sand: [[330, 120, 60], [360, 420, 50]] },
@@ -50,7 +50,7 @@
         step(dt) {
           for (const p of g.players) {
             if (p.in) { p.sink += dt; continue; }
-            if (!moving(p)) { if (p.walk) p.a += p.walk * N.turn * Math.PI / 180 * dt; if (p.shots >= N.most) { g.oops(p, p.x, p.y - 20, "다음 홀로!"); p.in = true; p.sink = 1; } continue; }
+            if (!moving(p)) { if (p.walk) p.a += p.walk * N.turn * g.soft(p) * Math.PI / 180 * dt; if (p.shots >= N.most) { g.oops(p, p.x, p.y - 20, "다음 홀로!"); p.in = true; p.sink = 1; } continue; }
             const out = roll(p, dt, g.t);
             if (out === "wall") g.fx("tick", p, { f: 240 }); else if (out === "water") { g.fx("splash", p, { x: p.x, y: p.y }); g.oops(p, p.x, p.y - 20); Object.assign(p, { x: p.from[0], y: p.from[1], vx: 0, vy: 0 }); aim(p); } else if (out === "cup") sink(p); else if (!moving(p)) aim(p);
           }
