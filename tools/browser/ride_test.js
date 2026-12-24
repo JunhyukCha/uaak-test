@@ -15,6 +15,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground);
     await pg.evaluate(async () => {                       // from here on time only passes in go(); keys come from a careful rider (Ride.pilot)
       let now = performance.now(), queue = []; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100));
+      let n = 0; for (const part of ["under", "over"]) { const real = RideDraw[part]; RideDraw[part] = (...a) => { if (window.whole || n++ % 12 < 2) real(...a); }; }      // one picture in six is enough: the words do not depend on it
       window.go = (n, dt = 1000 / 60) => { while (n--) { now += dt; const q = queue; queue = []; q.forEach((f) => f(now)); } };
       const key = (type, k, shiftKey = false) => dispatchEvent(new KeyboardEvent(type, { key: k, shiftKey })), KEY = { 1: "ArrowRight", "-1": "ArrowLeft" };
       window.drive = (to, each) => { let way = 0, wait = 0, left = 60 * 200; const st = __uaak.stage;
@@ -26,6 +27,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     });
     return pg;
   };
+  const shot = async (pg, name) => { await pg.evaluate(() => { window.whole = true; go(1); }); await pg.screenshot({ path: path.join(SHOTS, name) }); await pg.evaluate(() => { window.whole = false; }); };
   const text = (pg, s) => pg.$eval(s, (e) => e.innerText.replace(/\s*\n\s*/g, " | "));
 
   // one round: 달리기, the card in between, 욕조 타기, the points, and then a new word
@@ -35,12 +37,12 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     await pg.evaluate(() => { Object.assign(__uaak.P, { x: 3140, stars: 4 }); __uaak.shout(0, "right", 0.6, "우~"); go(60); }); await pg.waitForSelector(".test");       // (the run itself is played by match_test.js)
     const card = await text(pg, "#card"); assert.match(card, /다음은 욕조 타기!/); assert(card.includes(`'${head}'`) && card.includes("오리 쫓기"), card);
     assert.deepStrictEqual(await pg.$$eval(".test b", (l) => l.map((e) => e.textContent)), words, "the words stay the same"); assert.deepStrictEqual(await pg.$$eval(".test .new b", (l) => l.map((e) => e.textContent)), [head], "only what 액션 does is new");
-    if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, "ride_card.png") });
+    if (SHOTS) await shot(pg, "ride_card.png");
     await pg.click("#b1"); assert.match(await text(pg, "#chips"), /오리 쫓기/); await pg.evaluate(() => go(120)); assert.strictEqual(await pg.evaluate(() => __uaak.stage.car.d), 0, "it waits for the first shout");
     const at = await pg.evaluate(() => { const d = drive(1e9); go(30); return { d, falls: __uaak.P.falls, stars: __uaak.P.stars, sec: __uaak.P.goalT }; }); assert(at.falls === 0 && at.sec > 50 && at.sec < 90, JSON.stringify(at));
-    await pg.evaluate(() => go(60)); if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, "ride_goal.png") });
+    await pg.evaluate(() => go(60)); if (SHOTS) await shot(pg, "ride_goal.png");
     await pg.waitForSelector(".sheet"); const [sum, a, c] = await pg.evaluate(() => [document.querySelector("#big, .big").textContent, ...[...document.querySelectorAll(".sheet dd")].map((e) => +e.textContent)]);
-    assert.strictEqual(sum, `${a + c}점`); assert(a >= 90 && c >= 50 + at.stars * 10 - 5, `${a} ${c}`); if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, "ride_points.png") });
+    assert.strictEqual(sum, `${a + c}점`); assert(a >= 90 && c >= 50 + at.stars * 10 - 5, `${a} ${c}`); if (SHOTS) await shot(pg, "ride_points.png");
     await pg.click("#b1"); assert.match(await text(pg, "#card"), /2번째 판.*말이 바뀌어요/); await pg.click("#home"); await pg.waitForSelector("#free");
     await pg.close(); return `달리기 ${a} + 욕조 ${c}, ${at.sec.toFixed(1)} s, ${at.stars} stars`;
   };
@@ -60,7 +62,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
           out.ahead = Math.max(out.ahead, 100 * on / (w.w * w.h)); } };
       const falls = () => __uaak.P.falls; drive(1200, look); return new Promise((ok) => { setTimeout(() => { drive(1e9, look); out.falls = falls(); ok(out); }, 0); });
     });
-    if (SHOTS) { await pg.click("#restart"); for (const d of [1100, 3560, 8800]) { await pg.evaluate((d) => drive(d), d); await pg.screenshot({ path: path.join(SHOTS, `ride_${name}_${d}.png`) }); } }
+    if (SHOTS) { await pg.click("#restart"); for (const d of [1100, 3560, 8800]) { await pg.evaluate((d) => drive(d), d); await shot(pg, `ride_${name}_${d}.png`); } }
     await pg.close(); return { ...r, name };
   };
   const [one, ...found] = await Promise.all([round(), ...[["pc", { width: 1280, height: 720 }, ""], ["pc-4", { width: 1280, height: 720 }, "?friends=3"], ["phone", { width: 390, height: 780 }, ""], ["phone-4", { width: 390, height: 780 }, "?friends=3"]].map(cover)]);

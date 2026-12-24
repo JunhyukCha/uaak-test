@@ -421,7 +421,7 @@
     card.classList.add("wide");
     card.querySelectorAll(".games button").forEach((b) => (b.onclick = () => playOne(GAMES[b.dataset.i])));
     const mine = [...card.querySelectorAll(".games canvas")]; let k = 0;                      // the pictures, one after another so that the page never stands still
-    const next = () => { if (k >= mine.length || !mine[k].isConnected) return; picture(GAMES[k], mine[k]); k++; setTimeout(next, 0); }; RunDraw.ready.then(next, next);
+    const next = () => { if (k >= mine.length || !mine[k].isConnected) return; picture(GAMES[k], mine[k]); k++; setTimeout(next, 0); }; Promise.all([RunDraw.ready, RideDraw.ready]).then(next, next);
   }
   function playOne(level) { course = [level]; match = Match.createMatch([0], 1, 1); keepWord(); testScreen(); }
   function freeEnd() {
@@ -820,10 +820,11 @@
   function picture(level, to) {
     const was = { stage, view, x: cam.x, y: cam.y }, look = LOOKS[level.kind]; stage = RULES[level.kind].createStage(level, 1);
     if (stage.pilot) { stage.command(ME, "action", 0.6); const quiet = { shout: (i, id, loud) => stage.command(i, id, loud), hold: stage.hold, hush: stage.release }, play = Mini.createRider(stage, ME, quiet); for (let k = 0; k < (level.scene || 6) * 30 && !stage.done; k++) { stage.step(1 / 30); play(1 / 30); } }
+    else if (look.scene) { const d = look.scene; Object.assign(stage.car, { d, x: stage.road.mid(d) }); stage.command(ME, "right", 0.6); stage.step(1 / 30); }
     else { stage.command(ME, "right", 0.6); for (let k = 0; k < 45; k++) stage.step(1 / 30); }
     const w = cv.width, h = Math.min(cv.height, w * 0.75), f = look.frame, s = Math.min(h / Math.min(f.h, 540), w / f.w); view = { s, w: w / s, h: h / s, dpr: 1 }; cam.x = cam.y = null;
     Art.size(s); look.camera(stage, view, cam, 0); cx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s); look.under(cx, stage, view, cam, kit, 1); look.over(cx, stage, view, cam, kit, 1);
-    const pen = to.getContext("2d"), k = Math.max(to.width / w, to.height / h); pen.drawImage(cv, 0, 0, w, h, (to.width - w * k) / 2, (to.height - h * k) / 2, w * k, h * k);
+    const pen = to.getContext("2d"), k = Math.max(to.width / w, to.height / h); pen.imageSmoothingQuality = "high"; pen.drawImage(cv, 0, 0, w, h, (to.width - w * k) / 2, (to.height - h * k) / 2, w * k, h * k);
     ({ stage, view } = was); cam.x = was.x; cam.y = was.y;
   }
   let last = performance.now();

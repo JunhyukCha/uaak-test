@@ -155,7 +155,7 @@
       kit.sfx.crack(); z.dizzy = 0.55; mem.shake = kit.calm ? 0 : 1; const x = d.x + d.w / 2, y = d.y + d.h / 2; bit("hit1", x - f * 26, y, { k: [0.5, 1.12], life: 0.26, a: any(-0.3, 0.3) });
       for (let i = 0; i < 8; i++) bit("plank" + i, x + any(-20, 20), y + any(-20, 20), { vx: f * any(-60, 380), vy: any(-620, -200), g: 1900, va: any(-11, 11), life: 1.5, k: [1, 1], a: any(0, 6) }); for (let i = 0; i < 3; i++) dust(x + any(-24, 24), y + 20, any(-90, 90), 1.1); return true;
     }
-    if (name === "star") { kit.sfx.star(); bit("ring", d.x, d.y, { k: [0.3, 1.25], life: 0.42, va: 1.4, under: true }); for (let i = 0; i < 4; i++) bit("spark", d.x, d.y, { vx: any(-150, 150), vy: any(-190, 40), g: 260, k: [1.1, 0.5], life: any(0.35, 0.6), under: true }); return true; }
+    if (name === "star") { kit.sfx.star(); Art.sparkle(bits, d.x, d.y); return true; }
     if (name === "goal") { kit.sfx.win(); for (let i = 0; i < 16; i++) bit("petal" + (i % 3), p.x + any(-30, 60), p.y - 20, { vx: any(-230, 230), vy: any(-560, -180), g: 640, va: any(-7, 7), life: any(1, 1.7), k: [1.2, 1.2] }); return true; }
     return false;
   }

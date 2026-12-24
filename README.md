@@ -17,11 +17,12 @@
 
 ## 그림 (2026-12-24)
 
-달리기는 그림 파일로 그려요(`art/`). 모두 [ElevenLabs](https://elevenlabs.io) 이미지 생성(gpt-image)으로 이 게임을 위해 새로 만들고, 배경을 지우고 크기를 맞춰 담았어요. 다른 게임의 그림은 들어 있지 않아요. 쓰는 조건은 ElevenLabs 약관을 따르고, 스팀에 낼 때는 상점 설문에 AI로 만든 그림이 있다고 적어야 해요.
+달리기와 욕조 타기는 그림 파일로 그려요(`art/`). 모두 [ElevenLabs](https://elevenlabs.io) 이미지 생성(gpt-image)으로 이 게임을 위해 새로 만들고, 배경을 지우고 크기를 맞춰 담았어요. 다른 게임의 그림은 들어 있지 않아요. 쓰는 조건은 ElevenLabs 약관을 따르고, 스팀에 낼 때는 상점 설문에 AI로 만든 그림이 있다고 적어야 해요.
 
 - `char_red.webp`, `char_blue.webp`, `char_green.webp`, `char_yellow.webp`: 캐릭터 넷. 서 있기, 달리기 8장, 점프, 떨어지기, 박치기, 어지러움, 못 알아들음, 물에 젖음, 골
 - `ground.webp`: 긴 섬 3개. 티가 안 나는 곳에서 서로 이어서 어떤 길이든 만듦
 - `things.webp`: 팻말, 상자, 별, 깃발, 나무, 꽃, 물보라, 먼지. `sky.webp`: 하늘과 바다
+- `ride_road.webp`(돌길과 돌벽), `ride_things.webp`(욕조, 오리, 등불, 온천 문), `ride_far.webp`(온천 섬, 떠 있는 바위, 구름), `ride_valley.webp`(밤 골짜기): 욕조 타기
 - `frames.js`: 그림마다 무엇이 어디에 있는지 적은 표
 
 ## 한 게임 (2026-12-22)

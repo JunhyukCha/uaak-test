@@ -10,20 +10,22 @@
   const sheet = (w, h) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; return [c, x]; };
 
   // ---------- pictures ----------
-  const img = {}, fetch1 = (n, tries = 5) => new Promise((ok, no) => {
-    const i = new Image(); i.onload = () => { img[n] = i; ok(); }; i.src = `art/${n}.webp`;
-    i.onerror = () => (tries ? setTimeout(() => fetch1(n, tries - 1).then(ok, no), 800) : no(new Error("no picture " + n)));      // a bad connection: once more
-  });
+  // each is unpacked beside the game (createImageBitmap): the first time it is drawn nothing has to wait for it
+  const plain = (n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("no picture " + n)); i.src = `art/${n}.webp`; });
+  const unpacked = async (n) => { const r = await fetch(`art/${n}.webp`); if (!r.ok) throw new Error("no picture " + n); return createImageBitmap(await r.blob()); };
+  const img = {}, fetch1 = (n, tries = 5) => (window.createImageBitmap ? unpacked(n).catch(() => plain(n)) : plain(n)).then((i) => { img[n] = i; },
+    (e) => { if (!tries) throw e; return new Promise((ok) => setTimeout(ok, 800)).then(() => fetch1(n, tries - 1)); });      // a bad connection: once more
   const load = (names) => Promise.all(names.map((n) => fetch1(n))), has = (n) => !!img[n];
   let loaded = false; const ready = load([...CAST.map((n) => "char_" + n), "things"]).then(() => { loaded = true; });
   let scale = 0, made = {}, other = { scale: 0, made: {} };                   // the pictures at the size they are shown: made once, thrown away when the size of the screen changes. The size before this one is kept too: small pictures of games are made while the big one goes on
   function size(s) { if (s === scale) return false; const was = { scale, made }; made = other.scale === s ? other.made : {}; scale = s; other = was; return true; }
+  const fine = (name) => F.fine[name] || PX;           // picture pixels in one stage unit
   function fit(name) {                        // a whole picture at the size it is shown, so that small drawings do not flicker
-    if (!made[name]) { const i = img[name], k = Math.min(1, scale / PX), [c, x] = sheet(i.width * k, i.height * k); x.drawImage(i, 0, 0, i.width * k, i.height * k); made[name] = { c, k }; }
+    if (!made[name]) { const i = img[name], k = Math.min(1, scale / fine(name)), [c, x] = sheet(i.width * k, i.height * k); x.drawImage(i, 0, 0, i.width * k, i.height * k); made[name] = { c, k }; }
     return made[name];
   }
   function put(cx, name, f, x, y, w = 1, h = w) {      // drawing f with its own point on (x, y), w and h times as big
-    const { c, k } = fit(name); cx.drawImage(c, f[0] * k, f[1] * k, f[2] * k, f[3] * k, x - (f[4] / PX) * w, y - (f[5] / PX) * h, (f[2] / PX) * w, (f[3] / PX) * h);
+    const { c, k } = fit(name), u = 1 / fine(name); cx.drawImage(c, f[0] * k, f[1] * k, f[2] * k, f[3] * k, x - f[4] * u * w, y - f[5] * u * h, f[2] * u * w, f[3] * u * h);
   }
   const thing = (cx, n, x, y, w, h) => put(cx, "things", F.things[n], x, y, w, h);
   function turned(cx, n, x, y, a, w = 1, h = w) { cx.save(); cx.translate(x, y); cx.rotate(a); thing(cx, n, 0, 0, w, h); cx.restore(); }
@@ -62,7 +64,7 @@
   // n: one name or a row of names it goes through, g: how fast it falls, k: size at the start and at the end, under: behind the players, c: another colour
   const DUST = ["puff0", "puff1", "puff3", "puff4"], WHITE = ["#fff", "#ffffff", "#fffaf0"], WET = ["#6fcdf0", "#c9effb"];
   const WAVE = 0.42;                          // seconds a shout takes to get as far as it can be heard
-  function createBits(gone = () => false) {   // gone(b): this one has left the picture
+  function createBits(gone = () => false, show = thing) {        // gone(b): this one has left the picture; show(cx, name, x, y, size) draws one
     let list = [], waves = [];
     const add = (n, x, y, o = {}) => { list.push({ n: [].concat(n), x, y, vx: 0, vy: 0, g: 0, a: 0, va: 0, t: 0, life: 0.45, k: [1, 1], way: 1, under: false, ...o }); if (list.length > 140) list.shift(); };
     return {
@@ -73,10 +75,13 @@
       step(dt) { for (const w of waves) w.t += dt; waves = waves.filter((w) => w.t < WAVE); for (const b of list) { b.t += dt; b.vy += b.g * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.va * dt; } list = list.filter((b) => b.t < b.life && !gone(b)); },
       draw(cx, under = false) {
         if (!under) for (const w of waves) { const q = 1 - (1 - w.t / WAVE) ** 3, r = w.reach * q, k = (0.7 + w.reach / 300) * (w.t > WAVE * 0.75 ? (1 - w.t / WAVE) * 4 : 1), n = Math.round(clamp(w.reach / 26, 7, 14)); for (let j = 0; j < n; j++) { cx.save(); cx.translate(w.x, w.y); cx.rotate((j / n) * TAU); tinted(cx, "yell", w.c, r - 14 * k, 0, k); cx.restore(); } }
-        for (const b of list) { if (b.under !== under) continue; const q = b.t / b.life, k = (b.k[0] + (b.k[1] - b.k[0]) * (1 - (1 - q) ** 3)) * (q > 0.8 ? (1 - q) / 0.2 : 1); if (k > 0.02) { cx.save(); cx.translate(b.x, b.y); cx.scale(b.way, 1); cx.rotate(b.a); const n = b.n[Math.min(b.n.length - 1, Math.floor(q * b.n.length))]; if (b.c) tinted(cx, n, b.c, 0, 0, k); else thing(cx, n, 0, 0, k); cx.restore(); } }
+        for (const b of list) { if (b.under !== under) continue; const q = b.t / b.life, k = (b.k[0] + (b.k[1] - b.k[0]) * (1 - (1 - q) ** 3)) * (q > 0.8 ? (1 - q) / 0.2 : 1); if (k > 0.02) { cx.save(); cx.translate(b.x, b.y); cx.scale(b.way, 1); cx.rotate(b.a); const n = b.n[Math.min(b.n.length - 1, Math.floor(q * b.n.length))]; if (b.c) tinted(cx, n, b.c, 0, 0, k); else show(cx, n, 0, 0, k); cx.restore(); } }
       },
     };
   }
 
-  window.Art = { px: PX, R, TAU, CAST, COLORS, who, clamp, any, rng, sheet, img, load, has, ready, get loaded() { return loaded; }, size, get scale() { return scale; }, fit, put, thing, turned, tinted, friend, blob, star, createBits };
+  // a star is taken: a ring and four sparks
+  const sparkle = (bits, x, y) => { bits.add("ring", x, y, { k: [0.3, 1.25], life: 0.42, va: 1.4, under: true }); for (let i = 0; i < 4; i++) bits.add("spark", x, y, { vx: any(-150, 150), vy: any(-190, 40), g: 260, k: [1.1, 0.5], life: any(0.35, 0.6), under: true }); };
+
+  window.Art = { px: PX, R, TAU, CAST, COLORS, who, clamp, any, rng, sheet, img, load, has, ready, get loaded() { return loaded; }, size, get scale() { return scale; }, fit, put, thing, turned, tinted, friend, blob, star, sparkle, createBits };
 })();
