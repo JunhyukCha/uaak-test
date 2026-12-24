@@ -3,7 +3,7 @@
 //   node tools/browser/games_test.js [ids, comma separated, or all] [folder for screenshots]        Needs playwright.
 const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), assert = require("assert");
 const [IDS = "all", SHOTS] = process.argv.slice(2), ROOT = path.join(__dirname, "../..");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".webp": "image/webp", ".wasm": "application/wasm", ".json": "application/json" };
 const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURIComponent(q.url.split("?")[0]).replace(/\/$/, "/index.html"));
   fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); r.end(d); }); }).listen(0);
 (async () => {
@@ -25,7 +25,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   }, sec);
 
   const all = async ([where, viewport, q, part]) => {
-    const pg = await open(viewport, q), found = {}; await pg.click("#freekeys"); await pg.waitForSelector(".games");
+    const pg = await open(viewport, q), found = {}; await pg.click("#more"); await pg.click("#freekeys"); await pg.waitForSelector(".games");
     const list = await pg.evaluate(() => Mini.LEVELS.map((l) => ({ id: l.id, name: l.name, tip: l.tip, does: Object.values(l.does), limit: l.limit })));
     if (part[0] === 0) {
       await pg.waitForFunction((n) => { const c = [...document.querySelectorAll(".games canvas")]; return c.length === n && c.every((x) => { const d = x.getContext("2d").getImageData(0, 0, x.width, x.height).data, seen = new Set(); for (let i = 0; i < d.length; i += 404) seen.add(d[i] * 65536 + d[i + 1] * 256 + d[i + 2]); return seen.size > 4; }); }, list.length + 2, { timeout: 20000 });
@@ -49,6 +49,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       for (let leg = 0; leg < 2; leg++) { await pg.waitForSelector(".test"); await pg.click("#b1"); names.push(await pg.evaluate(() => __uaak.stage.level.name)); await pg.evaluate(() => { const st = __uaak.stage; __uaak.shout(0, "right", 0.6, "우~"); go(5); st.players.forEach((p) => (p.goalT = p.goalT || 30)); go(200); }); }
       await pg.waitForSelector(".sheet"); const text = await pg.innerText("#card"); for (const n of names.slice(-2)) assert(text.includes(n), text); const over = /최종/.test(await pg.innerText("#b1")); await pg.click("#b1"); if (over) break;
     }
+    await pg.waitForFunction(() => { const i = document.querySelector("#scene img"); return i && i.complete && i.naturalWidth > 1000; }, null, { timeout: 5000 }); assert.match(await pg.innerText("#card"), /게임 끝![\s\S]*4판/);      // the last points stand before a big picture
     assert.deepStrictEqual(names.slice(0, 2), ["달리기", "욕조 타기"]); assert(names.length >= 6 && new Set(names).size === names.length, names.join()); await pg.close(); return names;
   };
   const PC = { width: 1280, height: 720 }, PHONE = { width: 390, height: 780 };

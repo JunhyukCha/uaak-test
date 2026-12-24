@@ -8,7 +8,7 @@ const ROUNDS = +process.env.ROUNDS || 99;
 const WORDS = { jump: ["stɑp", "ʌp"], right: ["noʊ", "goʊ"], left: ["jɛs", "lɛft"], action: ["raɪt", "daʊn"] };
 const FILE = { "stɑp": "stop", "lɛft": "left", "noʊ": "no", "goʊ": "go", "jɛs": "yes", "ʌp": "up", "raɪt": "right", "daʊn": "down" };
 const IDS = ["jump", "right", "left", "action"], ACT = { 점프: "jump", 오른쪽: "right", 왼쪽: "left", 액션: "action" };
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".webp": "image/webp", ".wasm": "application/wasm", ".json": "application/json" };
 
 function recordings(word, held) {      // every take of this speaker as raw 48 kHz floats, silence trimmed
   const dir = path.join(REC, FILE[word]);

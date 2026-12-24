@@ -32,10 +32,11 @@
   const button = (cls, text, fn) => { const b = el("button", cls, text); b.type = "button"; b.onclick = () => { fn(); if (document.activeElement === b) b.blur(); }; return b; };   // without the blur the space bar would press it again instead of jumping
   const opener = document.getElementById("tune-open"), rows = {};
   let panel = null, out = null, note = null;
+  function mark() { const on = !!moved().length; opener.textContent = on ? "조절판 ●" : "조절판"; document.getElementById("gear").classList.toggle("mark", on); }      // the button is inside the cogwheel's box, so the cogwheel tells it too
   function show(k) {
     const v = CONFIG[k].value;
     rows[k].input.value = v; rows[k].num.textContent = v === base[k] ? String(v) : `${v} (원래 ${base[k]})`; rows[k].num.classList.toggle("on", v !== base[k]);
-    opener.textContent = moved().length ? "조절판 ●" : "조절판";
+    mark();
   }
   function save() {
     const kept = store(), lines = moved().map((k) => `${k} ${base[k]} → ${CONFIG[k].value}  (${CONFIG[k].label})`);
@@ -52,15 +53,14 @@
   function reset() { for (const k of keys) { CONFIG[k].value = base[k]; show(k); } store(); out.hidden = true; note.textContent = "원래 숫자로 돌아왔어요."; }
   function build() {
     const css = el("style", "", `
-#tune{position:fixed;right:12px;top:var(--top,76px);width:300px;max-height:calc(100vh - var(--top,76px) - 14px);overflow-y:auto;z-index:5;background:rgba(255,250,240,.95);border:3px solid var(--ink);border-radius:18px;box-shadow:4px 4px 0 var(--ink);padding:10px 14px 12px;font-size:15px}
+#tune{position:fixed;right:12px;top:var(--top,76px);width:300px;max-height:calc(100vh - var(--top,76px) - 14px);overflow-y:auto;z-index:5;border:solid transparent;border-width:12px 16px 14px;border-image:url(art/ui_note.webp) 38 fill/18px;font-size:15px}
 #tune[hidden],#tune [hidden]{display:none}
 #tune .top,#tune .btns{display:flex;gap:8px;align-items:center;justify-content:space-between}
 #tune .top b{font-size:20px;font-weight:400}
-#tune button{background:#fff;border:2px solid var(--ink);border-radius:12px;padding:5px 12px 3px;min-height:40px;box-shadow:2px 2px 0 var(--ink)}
 #tune .btns{margin-top:10px}#tune .btns button{flex:1}
 #tune label{display:block;margin-top:7px}
 #tune label span{display:flex;justify-content:space-between;gap:8px;line-height:1.2}
-#tune .num{white-space:nowrap}#tune .num.on{color:#c8372b}
+#tune .num{white-space:nowrap}#tune .num.on{color:var(--tomato)}
 #tune input{display:block;width:100%;height:24px;margin:0;accent-color:var(--tomato)}
 #tune p{margin:8px 0 0;font-size:14px;line-height:1.35;word-break:keep-all}
 #tune textarea{display:block;width:100%;margin-top:6px;border:2px solid var(--ink);border-radius:8px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;-webkit-user-select:text;user-select:text}
@@ -88,7 +88,7 @@
   addEventListener("resize", () => { if (isOpen()) place(); });
   const isOpen = () => !!panel && !panel.hidden;
   opener.onclick = () => { toggle(!isOpen()); opener.blur(); };
-  if (moved().length) opener.textContent = "조절판 ●";
+  mark();
   // Taken before the game and the panel see it. Not while a word is being typed.
   addEventListener("keydown", (ev) => {
     if (ev.code !== "Backquote" || ev.repeat) return;

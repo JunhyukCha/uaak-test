@@ -3,7 +3,7 @@
 //   node tools/browser/ride_test.js [folder for screenshots]        Needs playwright.
 const { chromium } = require("playwright"), http = require("http"), fs = require("fs"), path = require("path"), assert = require("assert");
 const SHOTS = process.argv[2], ROOT = path.join(__dirname, "../..");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".webp": "image/webp", ".wasm": "application/wasm", ".json": "application/json" };
 const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURIComponent(q.url.split("?")[0]).replace(/\/$/, "/index.html"));
   fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); r.end(d); }); }).listen(0);
 (async () => {
@@ -11,7 +11,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const open = async (viewport, q = "", only = false) => {
     const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
     await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0");             // the sound models are not needed here
-    if (only) { await pg.click("#freekeys"); await pg.click('.games button:has-text("욕조 타기")'); } else { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); }
+    if (only) { await pg.click("#more"); await pg.click("#freekeys"); await pg.click('.games button:has-text("욕조 타기")'); } else { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); }
     await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground);
     await pg.evaluate(async () => {                       // from here on time only passes in go(); keys come from a careful rider (Ride.pilot)
       let now = performance.now(), queue = []; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100));
