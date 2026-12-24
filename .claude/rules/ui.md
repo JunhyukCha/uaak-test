@@ -2,6 +2,8 @@
 paths:
   - "/game.js"
   - "/index.html"
+  - "/ui.css"
+  - "/front.js"
   - "/tune.js"
   - "/shout.js"
   - "/art.js"
