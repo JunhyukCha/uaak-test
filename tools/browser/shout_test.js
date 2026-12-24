@@ -33,14 +33,15 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
       const said = [[["뿡", "jump"], ["코딱지", "jump"], ["꽥", "jump"], ["메롱", "jump"]], [["우와~", "right"], ["뿡", "action"], ["에이~", "left"], ["꾸엑", "jump"]]];
       for (const at of [330, 620, 1440, 2330]) for (const set of said) {
         S.stage.players.forEach((p, i) => { S.hush(i); Object.assign(p, { x: at - i * 55, y: 414, vx: 0, vy: 0, dead: 0, walk: 0, dash: 0 }); }); go(100);
-        set.forEach(([w, id], i) => S.shout(i, id, 1, w)); go(18);
+        const shared = () => { const L = S.shouts.list.filter((w) => w.left >= 1); let over = 0; for (const a of L) for (const b of L) if (a.n < b.n) over = Math.max(over, Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)) / Math.min(a.w * a.h, b.w * b.h)); return over; };
+        set.forEach(([w, id], i) => S.shout(i, id, 1, w)); let over = 0; for (let k = 0; k < 18; k++) { go(1); over += shared(); }
         const grab = (f) => { Shout.draw = f; go(1, 0); return cx.getImageData(0, 0, cv.width, cv.height).data; };
         const none = grab(() => {}), front = grab((c) => { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = "#f0f"; c.fillRect(0, 0, cv.width, cv.height); c.restore(); }), words = grab(draw);
         const off = (a, b, k) => Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]);
         let covered = 0, hidden = 0, solid = 0; const N = cv.width * cv.height;       // solid: what stays the same however the words look stands in front of them
         for (let k = 0; k < 4 * N; k += 4) { const mine = off(words, none, k) > 30, inFront = off(front, none, k) < 6; if (inFront) solid++; if (mine) covered++; if (mine && inFront) hidden++; }
-        const L = S.shouts.list; let over = 0; for (const a of L) for (const b of L) if (a.n < b.n) over = Math.max(over, Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)) / Math.min(a.w * a.h, b.w * b.h));
-        out.push({ at, n: L.length, "words %": +(100 * covered / N).toFixed(2), "things in front %": +(100 * solid / N).toFixed(1), hidden, "two words share %": +(100 * over).toFixed(1) });
+        const n = S.shouts.list.length; for (let k = 18; k < 40; k++) { go(1); over += shared(); }
+        out.push({ at, n, "words %": +(100 * covered / N).toFixed(2), "things in front %": +(100 * solid / N).toFixed(1), hidden, "two words share %": +(100 * over / 40).toFixed(1) });
       }
       return out;
     });
@@ -49,6 +50,6 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   };
   const found = (await Promise.all([["pc", { width: 1280, height: 720 }], ["phone", { width: 390, height: 780 }], ["phone-side", { width: 844, height: 390 }]].map(crowd))).flat();
   console.table(found);
-  for (const f of found) { const at = JSON.stringify(f); assert.strictEqual(f.n, 4, at); assert(f["words %"] < 6.5, at); assert(f["things in front %"] > 10, at); assert.strictEqual(f.hidden, 0, at); assert(f["two words share %"] < 25, at); }          // two words may brush past each other while they find their spots
+  for (const f of found) { const at = JSON.stringify(f); assert.strictEqual(f.n, 4, at); assert(f["words %"] < 6.5, at); assert(f["things in front %"] > 10, at); assert.strictEqual(f.hidden, 0, at); assert(f["two words share %"] < 25, at); }          // of the two that share the most, over the time they stand there: they may brush past each other while they find their spots
   assert.deepStrictEqual(errs, []); console.log("ok"); await b.close(); srv.close();
 })().catch((e) => { console.error("FAILED", e.message); process.exit(1); });

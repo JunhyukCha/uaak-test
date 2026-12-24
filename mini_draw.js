@@ -4,7 +4,7 @@
   const { W, H, GY } = Mini;
   const FRAME = { h: 600, w: W };             // 80 above the game stay free for the words at the top of the screen
   const C = { ink: "#1e1b2e", paper: "#fffaf0", tomato: "#ff5d4f", sun: "#ffd23f", sky: "#9fe0ff", haze: "#c6edff", leaf: "#5cc46a", leaf2: "#7fd6a0", dirt: "#c98a4b", dirt2: "#b07438", wood: "#e8a75a", water: "#6fcdf0", deep: "#3f9fd0", stone: "#b9b3a8", stone2: "#8d8798",
-    pink: "#ff9fb2", beak: "#ff9a3c", night: "#2b2745", white: "#ffffff", team: ["#ff5d4f", "#4f9dff", "#ffb52e", "#a56bff"] };
+    pink: "#ff9fb2", beak: "#ff9a3c", night: "#2b2745", white: "#ffffff", team: Art.COLORS };
   const says = [];                             // the short words in the picture: { x, y, text, t, color }
 
   function createPen(cx, kit) {
@@ -23,6 +23,7 @@
       at(x, y, turn, sx, f, sy = sx) { cx.save(); cx.translate(x, y); if (turn) cx.rotate(turn); if (sx !== 1 || sy !== 1) cx.scale(sx, sy); f(); cx.restore(); },
       faint(a, f) { const was = cx.globalAlpha; cx.globalAlpha = was * Math.max(0, Math.min(1, a)); f(); cx.globalAlpha = was; },
       blob(p, x = p.x, y = p.y, size = 1, turn = 0, t = 0) { A.at(x, y, turn, size, () => kit.blob({ ...p, x: 0, y: 0, dead: 0 }, t)); },
+      inside(f) { cx.save(); cx.clip(); f(); cx.restore(); },                                      // f shows only within the shape that was drawn just before
       count(text, fill = C.sun) { A.text(text, W / 2 + (A.shift || 0), 64, 38, fill, C.ink); },                  // how far it is, under the words at the top of the screen
       star(x, y, size = 1) { A.at(x, y, 0, size, () => kit.star(0, 0)); },
       eyes(x, y, size, look = 0, open = 1, gap = 9) { for (const s of [-1, 1]) { A.oval(x + s * gap * size, y, 7 * size, Math.max(1.2, 8 * size * open), C.white, 3 * Math.min(1, size + 0.2)); if (open > 0.3) A.disc(x + s * gap * size + look * 3 * size, y + size, 3.2 * size, C.ink, 0); } },

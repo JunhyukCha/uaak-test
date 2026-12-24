@@ -48,8 +48,8 @@
           A.at(hip[0], hip[1] + 14, b.lean + flat * 1.1, 1, () => {
             const swing = b.leg >= 0 ? (b.leg ? 1 : -1) * 0.5 : 0, fist = b.punch ? 90 : 0; for (const s of [-1, 1]) { const a = s < 0 ? [[-52, -96], [-88, -60 + swing * 30], [-84 + swing * 20, -20]] : fist ? [[52, -96], [90, -100], [70 + fist, -104]] : [[52, -96], [92, -60 - swing * 30], [96 - swing * 20, -20]]; A.line(a, C.ink, 26); A.line(a, C.stone, 18); A.disc(a[2][0], a[2][1], s > 0 && fist ? 27 : 18, C.tomato, 4); }
             A.box(-58, -126, 116, 124, 20, C.stone, 5); A.box(-34, -100, 68, 44, 8, C.night, 4); A.bar(-26, -86, 52, 16, 1 - b.wob, b.wob > 0.5 ? C.tomato : C.leaf); for (const s of [-1, 1]) A.disc(s * 40, -20, 5, C.stone2, 3);
-            const half = 40 + g.count * 17; A.line([[0, -200], [0, -236]], C.ink, 5); A.disc(0, -240, 8, Math.sin(t * 8) > 0 ? C.tomato : C.sun, 4); A.box(-half, -206, half * 2, 78, 26, "#dfefff", 5);
-            g.players.forEach((p, k) => A.blob(p, (k - (g.count - 1) / 2) * 36, -166, 0.95, -b.lean, t)); A.box(-half, -148, half * 2, 24, 10, C.stone, 4); });
+            const half = 40 + g.count * 17; A.line([[0, -200], [0, -236]], C.ink, 5); A.disc(0, -240, 8, Math.sin(t * 8) > 0 ? C.tomato : C.sun, 4); A.box(-half, -206, half * 2, 78, 26, "#dfefff", 0);
+            A.inside(() => g.players.forEach((p, k) => A.blob(p, (k - (g.count - 1) / 2) * 36, -166, 0.95, -b.lean, t))); A.box(-half, -206, half * 2, 78, 26, null, 5); A.box(-half, -148, half * 2, 24, 10, C.stone, 4); });
           if (!b.down && !b.y && b.leg < 0 && g.go) { const o = block(); A.text(o ? (o.kind === "wall" ? A.word("action") : A.word("jump")) + "!" : A.word(b.last === 1 ? "left" : "right") + "~", b.x + 190, GY - 250, 36, C.sun, C.ink); }
         },
       };

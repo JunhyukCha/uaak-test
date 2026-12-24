@@ -3,33 +3,12 @@
 // Sizes are stage units. art/frames.js says where each drawing lies in its picture. kit comes from game.js, as for the other looks.
 (() => {
   "use strict";
-  const { GY, R, STAR_R } = Stage, { px: PX, things: T, ground: G } = ArtFrames, TAU = Math.PI * 2;
+  const { GY, R } = Stage, { px: PX, things: T, ground: G } = ArtFrames, { TAU, COLORS, who, clamp, any, rng, sheet, img, fit, put, thing, turned } = Art, FONT = Shout.LOOK.font;
   const SEA = GY + 86;                        // where the water stands
   const HORIZON = GY + 30, UNDER = 196;       // the far end of the sea; how much is seen below the ground
   const PAST = 24;                            // an island reaches this far past the edge the stage knows: a blob falls when its middle leaves the picture
-  const CAST = ["red", "blue", "green", "yellow"], COLORS = ["#ff5a57", "#3fa9ff", "#8fdc2f", "#ffcf1f"];
-  const who = (i) => CAST[i % CAST.length];
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), any = (a, b) => a + Math.random() * (b - a);
-  const rng = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };      // the same row of numbers every time
-  const sheet = (w, h) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; return [c, x]; };
-
-  // ---------- pictures ----------
-  const img = {}, load = (n, tries = 5) => new Promise((ok, no) => {
-    const i = new Image(); i.onload = () => { img[n] = i; ok(); }; i.src = `art/${n}.webp`;
-    i.onerror = () => (tries ? setTimeout(() => load(n, tries - 1).then(ok, no), 800) : no(new Error("no picture " + n)));      // a bad connection: once more
-  });
-  let loaded = false;
-  const ready = Promise.all([...CAST.map((n) => "char_" + n), "things", "ground", "sky"].map((n) => load(n))).then(() => { loaded = true; });
-  let made = { s: 0 };                        // everything that depends on the size of the screen: made once, thrown away when the size changes
-  function fit(name) {                        // a whole picture at the size it is shown, so that small drawings do not flicker
-    if (!made[name]) { const i = img[name], k = Math.min(1, made.s / PX), [c, x] = sheet(i.width * k, i.height * k); x.drawImage(i, 0, 0, i.width * k, i.height * k); made[name] = { c, k }; }
-    return made[name];
-  }
-  function put(cx, name, f, x, y, w = 1, h = w) {      // drawing f with its own point on (x, y), w and h times as big
-    const { c, k } = fit(name); cx.drawImage(c, f[0] * k, f[1] * k, f[2] * k, f[3] * k, x - (f[4] / PX) * w, y - (f[5] / PX) * h, (f[2] / PX) * w, (f[3] / PX) * h);
-  }
-  const thing = (cx, n, x, y, w, h) => put(cx, "things", T[n], x, y, w, h);
-  function turned(cx, n, x, y, a, w = 1, h = w) { cx.save(); cx.translate(x, y); cx.rotate(a); thing(cx, n, 0, 0, w, h); cx.restore(); }
+  let loaded = false; const ready = Promise.all([Art.ready, Art.load(["ground", "sky"])]).then(() => { loaded = true; });
+  let made = { s: 0 };                        // the islands, the sky and the picture in the water: made once, thrown away when the size of the screen changes
 
   // ---------- the ground ----------
   // One long island is put together from the painted ones: they go over into each other where the picture hides it. Returns the joins that show the least and come closest to this length.
@@ -70,8 +49,9 @@
   }
 
   // ---------- what the look remembers about a stage: nothing the rules need ----------
+  const bits = Art.createBits((b) => b.y >= SEA + 12 && b.vy > 0), bit = bits.add, dust = bits.dust;
   let mem = { stage: null };
-  function begin(stage) { mem = { stage, bits: [], flowers: [], life: new Map(), boards: null, plants: null, shake: 0 }; }
+  function begin(stage) { bits.clear(); mem = { stage, flowers: [], life: new Map(), boards: null, plants: null, shake: 0 }; }
   // ph: which drawing of the run; tilt, pop: springs; blink, next: seconds the eyes stay shut and until they do again; dizzy, wet, yell: seconds left of each; loud: of the last shout;
   // leap: in the air because of a jump, not a fall; y, dead: as they were one step ago; step, way: ground covered since the last puff of dust and the last flower
   const life = (p) => { let z = mem.life.get(p.i); if (!z) mem.life.set(p.i, (z = { ph: 0, tilt: 0, pop: 0, pose: "", blink: 0, next: 2, dizzy: 0, wet: 0, yell: 0, loud: 0, leap: false, y: p.y, dead: 0, step: 0, way: 0 })); return z; };
@@ -84,7 +64,7 @@
   // ---------- behind the shouted words: sky and sea ----------
   const SKY = { w: 1920, h: 960, line: 720 };           // the picture and its horizon
   function under(cx, stage, view, cam, kit, t) {
-    if (!loaded) { cx.fillStyle = "#4fb9f2"; cx.fillRect(cam.x, cam.y, view.w, view.h); cx.fillStyle = "#fff"; cx.font = `26px ${WORDS.font}`; cx.textAlign = "center"; cx.fillText("그림 받는 중…", cam.x + view.w / 2, cam.y + view.h / 2); return; }
+    if (!loaded) { cx.fillStyle = "#4fb9f2"; cx.fillRect(cam.x, cam.y, view.w, view.h); cx.fillStyle = "#fff"; cx.font = `26px ${FONT}`; cx.textAlign = "center"; cx.fillText("그림 받는 중…", cam.x + view.w / 2, cam.y + view.h / 2); return; }
     if (made.s !== view.s) made = { s: view.s };
     if (mem.stage !== stage) begin(stage);
     const L = stage.level, span = Math.max(1, L.goal + 400), room = 130, k = Math.max((HORIZON - cam.y + 8) / SKY.line, (cam.y + view.h - HORIZON) / (SKY.h - SKY.line), (view.w + room) / SKY.w);
@@ -116,8 +96,7 @@
     cx.drawImage(c, f[0] * k, f[1] * k, (from + 1) * k, f[3] * k, x0, y0, (from + 1) * u, f[3] * u);
   }
   function star(cx, s, i, t, kit) {
-    const y = s.y + (kit.calm ? 0 : Math.sin(t * 3 + i) * 4), g = cx.createRadialGradient(s.x, y, 8, s.x, y, 38); g.addColorStop(0, "rgba(255,250,190,.75)"); g.addColorStop(1, "rgba(255,250,190,0)");
-    cx.fillStyle = g; cx.beginPath(); cx.arc(s.x, y, 38, 0, TAU); cx.fill(); turned(cx, "star", s.x, y, kit.calm ? 0 : Math.sin(t * 2 + i * 1.7) * 0.12);
+    Art.star(cx, s.x, s.y + (kit.calm ? 0 : Math.sin(t * 3 + i) * 4), kit.calm ? 0 : Math.sin(t * 2 + i * 1.7) * 0.12);
   }
   function flower(cx, f, t) {                 // it opens where somebody shouted, in the colour of whoever it was
     const a = t - f.born, n = a < 0.09 ? "bud" : a < 0.2 ? "half" : f.kind, k = f.k * (a > 1 ? 1 : 1 - Math.exp(-11 * a) * Math.cos(19 * a) * 0.9);
@@ -159,14 +138,6 @@
   }
 
   // ---------- flying bits ----------
-  // n: one name or a row of names it goes through, g: how fast it falls, k: size at the start and at the end, under: behind the players
-  const bit = (n, x, y, o = {}) => { mem.bits.push({ n: [].concat(n), x, y, vx: 0, vy: 0, g: 0, a: 0, va: 0, t: 0, life: 0.45, k: [1, 1], way: 1, under: false, ...o }); if (mem.bits.length > 140) mem.bits.shift(); };
-  const DUST = ["puff0", "puff1", "puff3", "puff4"];
-  const dust = (x, y, vx = 0, k = 1) => bit(DUST, x, y, { vx: vx + any(-20, 20), vy: any(-34, -8), k: [0.5 * k, k], life: any(0.34, 0.5), way: vx > 0 ? -1 : 1 });
-  function stepBits(dt) { for (const b of mem.bits) { b.t += dt; b.vy += b.g * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.va * dt; } mem.bits = mem.bits.filter((b) => b.t < b.life && (b.y < SEA + 12 || b.vy <= 0)); }
-  function drawBits(cx, under) {
-    for (const b of mem.bits) { if (b.under !== under) continue; const q = b.t / b.life, k = (b.k[0] + (b.k[1] - b.k[0]) * (1 - (1 - q) ** 3)) * (q > 0.8 ? (1 - q) / 0.2 : 1); if (k > 0.02) { cx.save(); cx.translate(b.x, b.y); cx.scale(b.way, 1); cx.rotate(b.a); thing(cx, b.n[Math.min(b.n.length - 1, Math.floor(q * b.n.length))], 0, 0, k); cx.restore(); } }
-  }
   function bloom(p, loud = 0.5) {             // only on open ground, and not one on top of another
     const y = Math.round(p.y + R), L = mem.stage.level; if (!L.ground.some(([a, b]) => p.x > a + 14 && p.x < b - 14) || p.x < -200) return; const top = L.blocks.find(([a, b, h]) => p.x > a + 14 && p.x < b - 14 && y <= GY - h + 6), at = top ? GY - top[2] : GY;
     if (y > GY + 6 || mem.flowers.some((f) => Math.abs(f.x - p.x) < 17 && Math.abs(f.y - at) < 9)) return;
@@ -190,7 +161,7 @@
   }
   // once a step of the stage: what the players leave behind
   function trail(stage, dt, kit) {
-    if (mem.stage !== stage) begin(stage); mem.t = performance.now() / 1000; stepBits(dt);
+    if (mem.stage !== stage) begin(stage); mem.t = performance.now() / 1000; bits.step(dt);
     for (const p of stage.players) {
       const z = life(p), go = Math.abs(p.vx); live(p, z, dt); z.yell = Math.max(0, z.yell - dt);
       if (p.ground && go > 90) { z.step += go * dt; if (z.step > 62) { z.step = 0; dust(p.x - p.face * 22, p.y + R - 5, -p.face * 46, 0.55 + go / 900); } }
@@ -214,7 +185,7 @@
     for (const f of mem.flowers) if (seen(f.x, f.x)) flower(cx, f, t);
     for (const c of stage.crates) if (!c.broken && seen(c.x, c.x + c.w)) thing(cx, "crate", c.x + c.w / 2, c.y + c.h / 2 + 1);
     stage.stars.forEach((s, i) => { if (s.by < 0 && seen(s.x, s.x)) star(cx, s, i, t, kit); });
-    if (!quiet) drawBits(cx, true);
+    if (!quiet) bits.draw(cx, true);
     for (let i = stage.players.length - 1; i >= 0; i--) if (seen(stage.players[i].x, stage.players[i].x)) player(cx, stage.players[i], t, kit, stage);       // the first player in front
   }
   const DEEP = 0.85;                          // how much shorter things are in the water than above it
@@ -237,19 +208,18 @@
     stage.players.forEach((p, i) => { const x = cam.x + view.w - 48 - (n - 1 - i) * gap, z = life(p), f = ArtFrames["char_" + who(p.i)][p.goalT ? "cheer" : p.dead > 0 ? "wet" : p.walk || z.yell > 0 ? "shout" : z.blink > 0 ? "blink" : "idle"];
       cx.fillStyle = "rgba(16,34,72,.55)"; cx.beginPath(); cx.arc(x, y, r, 0, TAU); cx.fill(); cx.save(); cx.beginPath(); cx.rect(x - 60, y - 90, 120, 90); cx.arc(x, y, r, 0, Math.PI); cx.clip(); put(cx, "char_" + who(p.i), f, x - 2, y + 34, 1); cx.restore();
       cx.lineWidth = 4; cx.strokeStyle = COLORS[p.i % 4]; cx.beginPath(); cx.arc(x, y, r, 0.1, Math.PI - 0.1); cx.stroke();
-      cx.font = `28px ${WORDS.font}`; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.lineJoin = "round"; cx.lineWidth = 7; cx.strokeStyle = "#141821"; cx.strokeText(p.stars, x, y + 25); cx.fillStyle = "#fff"; cx.fillText(p.stars, x, y + 25); });
+      cx.font = `28px ${FONT}`; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.lineJoin = "round"; cx.lineWidth = 7; cx.strokeStyle = "#141821"; cx.strokeText(p.stars, x, y + 25); cx.fillStyle = "#fff"; cx.fillText(p.stars, x, y + 25); });
   }
   function over(cx, stage, view, cam, kit, t) {
     if (!loaded || !made.skyAt) return;
     if (made.level !== stage.level) { made.islands = stage.level.ground.map(([a, b]) => island(b - a + 2 * PAST)); made.level = stage.level; }
     scene(cx, stage, view, cam, kit, t, false); for (const p of stage.players) yell(cx, p, t, kit);
-    water(cx, stage, view, cam, kit, t); drawBits(cx, false); badges(cx, stage, view, cam);
+    water(cx, stage, view, cam, kit, t); bits.draw(cx); badges(cx, stage, view, cam);
   }
   // boxes a shouted word keeps off
   function walls(stage) {
     const L = stage.level; return [...L.ground.map(([a, b]) => ({ x: a - PAST, y: GY, w: b - a + 2 * PAST, h: 300 })), ...L.blocks.map(([a, b, h]) => ({ x: a, y: GY - h, w: b - a, h })), ...stage.crates.filter((c) => !c.broken), ...(mem.stage === stage && mem.boards || [])];
   }
   const FRAME = { h: 640, w: 480 };           // a phone held upright still sees 480 units of the stage
-  const WORDS = { font: "Jua, sans-serif", ink: "#141821", paper: "#ffffff", line: 0.1, least: 3, head: 56 };
-  window.RunDraw = { frame: FRAME, camera, under, over, walls, fx, trail, words: WORDS, colors: COLORS, sea: SEA, ready };
+  window.RunDraw = { frame: FRAME, camera, under, over, walls, fx, trail, sea: SEA, ready };
 })();

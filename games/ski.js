@@ -44,7 +44,7 @@
           for (const f of flags) if (f.x > a && f.x < b) { A.line([[f.x, hill(f.x)], [f.x, hill(f.x) - 46]], C.ink, 4); A.poly([[f.x, hill(f.x) - 46], [f.x + 26, hill(f.x) - 36], [f.x, hill(f.x) - 26]], C.team[f.i], 3); }
           for (const p of g.players) { const slope = Math.atan((p.state === "run" ? inrun(p.x + 5) - inrun(p.x - 5) : hill(p.x + 5) - hill(p.x - 5)) / 10), turn = p.state === "fly" ? p.a + Math.atan2(p.vy, p.vx + 200) * 0.5 : p.state === "tumble" ? p.a : slope;
             if (p.state === "fly") A.faint(0.25, () => A.oval(p.x, hill(p.x), 30, 8, C.ink, 0));
-            A.at(p.x, p.y + 24, turn, 1, () => { A.rope([[-42, 0], [34, 0], [48, -9]], C.team[(p.i + 1) % 4], 4); A.blob(p, 0, p.land > 0 && p.state === "fly" ? -16 : -25, 1, 0, t); A.arc(0, -46, 17, Math.PI, 0, C.sun, 8); });
+            A.at(p.x, p.y + 24, turn, 1, () => { A.rope([[-42, 0], [34, 0], [48, -9]], C.team[(p.i + 1) % 4], 4); A.blob(p, 0, p.land > 0 && p.state === "fly" ? -16 : -25, 1, 0, t); });
             if (p.state === "run" && p.v > 260) for (let i = 0; i < 3; i++) A.faint(0.7, () => A.line([[p.x - 50 - i * 22, p.y + i * 12 - 6], [p.x - 92 - i * 22, p.y + i * 12 - 22]], C.white, 5)); }
           const me = g.players[0], Y = v.y + Math.max(142, v.h * 0.16); A.text(`${Math.min(N.jumps, me.n + 1)}번째 점프 / ${N.jumps}`, v.x + v.w / 2, Y, 26, C.paper, C.ink); if (me.state === "run") A.bar(v.x + v.w / 2 - 110, Y + 22, 220, 18, me.v / N.most, me.v > 420 ? C.tomato : C.sun);
           if (me.state === "fly" && down(me) < 1) A.text(A.word("action") + "!", me.x + 90, me.y - 40, 40, C.sun, C.ink);

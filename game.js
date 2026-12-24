@@ -675,17 +675,15 @@
 
   // ---------- the stage ----------
   const cv = $("game"), cx = cv.getContext("2d");
-  const { R, STAR_R } = Stage;
   const ME = 0;                            // which blob this microphone steers (one player for now; the stage takes any number)
-  const COLORS = ["#ff5d4f", "#4f9dff", "#ffb52e", "#a56bff"];
-  const lookNow = () => LOOKS[stage.kind], colorOf = (i) => { const c = lookNow().colors || COLORS; return c[i % c.length]; }, letters = () => lookNow().words || Shout.LOOK;      // a look may bring its own player colours and its own letters
-  const shouts = Shout.createShouts((text) => { cx.font = `100px ${letters().font}`; return cx.measureText(text).width / 100; });
-  let mode = "title", stage = null, parts = [], ending = false, flash = {}, view = { s: 1, w: 960, h: 540, dpr: 1 };
+  const lookNow = () => LOOKS[stage.kind], colorOf = (i) => Art.COLORS[i % Art.COLORS.length];
+  const shouts = Shout.createShouts((text) => { cx.font = `100px ${Shout.LOOK.font}`; return cx.measureText(text).width / 100; }), bits = Art.createBits();
+  let mode = "title", stage = null, ending = false, flash = {}, view = { s: 1, w: 960, h: 540, dpr: 1 };
   const cam = { x: 0, y: 0 };              // the upper left corner of the screen, in stage units
   function newStage() {
     const level = course[match ? match.stage : 0];
     stage = RULES[level.kind].createStage(level, (match ? match.players : 1) + Friends.count, onFx);
-    parts = []; shouts.clear(); MiniDraw.clear(); cam.x = cam.y = null; ending = false; resize();
+    bits.clear(); shouts.clear(); MiniDraw.clear(); cam.x = cam.y = null; ending = false; resize();
   }
   function startStage() {
     hide(); newStage(); mode = "play"; $("hud").hidden = false; renderChips();
@@ -701,7 +699,7 @@
   function onFx(name, p, d) {              // what happened in the stage -> sounds and flying bits
     if (lookNow().fx(name, p, d, kit, stage)) return;
     if (name === "huh") sfx.huh();
-    else if (name === "star") { puff(d.x, d.y, 6, "#ffd23f"); sfx.star(); }
+    else if (name === "star") { bits.add("ring", d.x, d.y, { k: [0.3, 1.25], life: 0.42, va: calm ? 0 : 1.4 }); sfx.star(); }
     else if (name === "fall") { sfx.fall(); shouts.say(p.i, "풉", { hollow: true, sub: "떨어졌다", at: { x: p.x, y: p.y } }); }
     else if (name === "goal") sfx.win();
   }
@@ -740,14 +738,8 @@
     if (keys[ev.key]) { keys[ev.key] = 0; if (!keys.ArrowRight && !keys.ArrowLeft) hush(ME); }
   });
 
-  function puff(x, y, n, color) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 180, r: 6 + Math.random() * 8, life: 0.5, color: color || "#fffaf0" }); }
-  const wave = (x, y, reach, i) => parts.push({ x, y, vx: 0, vy: 0, reach, life: 0.4, color: colorOf(i) });      // how far a shout is heard
-  function stepFx(dt) {
-    for (const p of parts) { p.life -= dt; if (p.reach) continue; p.vy += 300 * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
-    parts = parts.filter((p) => p.life > 0);
-  }
   function step(dt) {
-    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); lookNow().trail(stage, dt, kit); stepFx(dt);
+    Friends.step(stage, ME, dt, { shout, hold, hush }); stage.step(dt); lookNow().trail(stage, dt, kit); bits.step(dt);
     if (stage.players.slice(0, match.players).every((p) => p.goalT) && !ending) {           // everybody is there: let the last hop be seen, then the points
       ending = true; const mine = stage;
       setTimeout(() => { if (stage === mine && mode === "play") stageEnd(); }, stage.outro * 1000);
@@ -804,7 +796,6 @@
   $("recal").onclick = () => title();   // words are changed and the follow-along redone from there
 
   // ---------- drawing ----------
-  const INK = "#1e1b2e";
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
@@ -818,49 +809,12 @@
     if (mode !== "play") shouts.hush();
     if (!shouts.list.length) return;
     const top = $("hud").getBoundingClientRect().bottom * view.dpr / view.s + cam.y;
-    shouts.step(dt, stage.players, { x0: cam.x + 8, x1: cam.x + view.w - 8, y0: top + 6, y1: cam.y + view.h - 6 }, lookNow().walls(stage), letters().head);
+    shouts.step(dt, stage.players, { x0: cam.x + 8, x1: cam.x + view.w - 8, y0: top + 6, y1: cam.y + view.h - 6 }, lookNow().walls(stage));
   }
   function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect ? cx.roundRect(x, y, w, h, r) : cx.rect(x, y, w, h); }
-  function drawStar(x, y, r) {
-    cx.fillStyle = "#ffd23f"; cx.strokeStyle = INK; cx.lineWidth = 3; cx.lineJoin = "round"; cx.beginPath();
-    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, q = i % 2 ? r * 0.48 : r; cx.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
-    cx.closePath(); cx.fill(); cx.stroke(); cx.lineJoin = "miter";
-  }
-  function drawBlob(P, t) {
-    if (P.dead > 0 && P.dead < 0.6) return;
-    const sq = P.squash, wob = Math.sin(t * 40) * P.wob * 0.25;
-    const sx = 1 + sq * 0.22 + wob, sy = 1 - sq * 0.22 - wob;
-    cx.save(); cx.translate(P.x, P.y + R * (1 - sy));
-    cx.scale(sx, sy);
-    cx.fillStyle = colorOf(P.i); cx.strokeStyle = INK; cx.lineWidth = 4;
-    cx.beginPath(); cx.ellipse(0, 0, R + 2, R, 0, 0, 7); cx.fill(); cx.stroke();
-    cx.fillStyle = "rgba(255,255,255,.35)"; cx.beginPath(); cx.ellipse(-9, -12, 8, 5, -0.5, 0, 7); cx.fill();
-    const look = P.face * 3;                             // eyes
-    for (const ex of [-8, 9]) {
-      cx.fillStyle = "#fff"; cx.beginPath(); cx.ellipse(ex + look, -6, 8, 9, 0, 0, 7); cx.fill(); cx.stroke();
-      cx.fillStyle = INK; cx.beginPath(); cx.arc(ex + look * 1.6, -5 + (P.vy > 300 ? 2 : 0), 3.5, 0, 7); cx.fill();
-    }
-    cx.lineWidth = 3; cx.fillStyle = INK; const my = 10;  // mouth
-    cx.beginPath();
-    if (P.mouth === "o") { cx.ellipse(look, my, 6, 7, 0, 0, 7); cx.fill(); }
-    else if (P.mouth === "pucker") { cx.ellipse(look + 2, my, 4, 4, 0, 0, 7); cx.fill(); }
-    else if (P.mouth === "grin") { cx.moveTo(look - 11, my - 1); cx.quadraticCurveTo(look, my + 6, look + 11, my - 1); cx.stroke(); }
-    else if (P.mouth === "teeth") { cx.fillStyle = "#fff"; rr(look - 9, my - 4, 18, 9, 3); cx.fill(); cx.stroke(); cx.moveTo(look - 9, my); cx.lineTo(look + 9, my); cx.stroke(); }
-    else if (P.mouth === "wave") { cx.moveTo(look - 9, my); for (let i = 1; i <= 6; i++) cx.lineTo(look - 9 + i * 3, my + (i % 2 ? -3 : 3)); cx.stroke(); }
-    else { cx.moveTo(look - 7, my); cx.quadraticCurveTo(look, my + 6, look + 7, my); cx.stroke(); }
-    cx.restore();
-  }
-  function drawFx() {
-    for (const p of parts) {
-      cx.globalAlpha = Math.min(1, p.life * 2);
-      if (p.reach) { cx.beginPath(); cx.arc(p.x, p.y, p.reach * (1 - (p.life / 0.4) ** 3), 0, 7); cx.strokeStyle = INK; cx.lineWidth = 13; cx.stroke(); cx.strokeStyle = p.color; cx.lineWidth = 7; cx.stroke(); }
-      else { cx.fillStyle = p.color; cx.strokeStyle = INK; cx.lineWidth = 2; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); cx.stroke(); }
-    }
-    cx.globalAlpha = 1;
-  }
   // one look per kind of stage: how much of it fits the screen (frame), where the camera goes, what is drawn under and over the shouted words,
   // what a shouted word keeps off (walls), and its own sounds and flying bits (fx answers false for what is the same everywhere)
-  const kit = { rr, blob: drawBlob, star: (x, y) => drawStar(x, y, STAR_R), say, sfx, puff, wave, calm };
+  const kit = { rr, blob: (p, t) => Art.blob(cx, p, t, calm), star: (x, y) => Art.star(cx, x, y), say, sfx, puff: bits.puff, wave: bits.wave, calm };
   const LOOKS = { run: RunDraw, ride: RideDraw, mini: MiniDraw };
   // a small picture of a game a few seconds in, for 골라 하기: drawn with the big pen, then copied
   function picture(level, to) {
@@ -868,7 +822,7 @@
     if (stage.pilot) { stage.command(ME, "action", 0.6); const quiet = { shout: (i, id, loud) => stage.command(i, id, loud), hold: stage.hold, hush: stage.release }, play = Mini.createRider(stage, ME, quiet); for (let k = 0; k < (level.scene || 6) * 30 && !stage.done; k++) { stage.step(1 / 30); play(1 / 30); } }
     else { stage.command(ME, "right", 0.6); for (let k = 0; k < 45; k++) stage.step(1 / 30); }
     const w = cv.width, h = Math.min(cv.height, w * 0.75), f = look.frame, s = Math.min(h / Math.min(f.h, 540), w / f.w); view = { s, w: w / s, h: h / s, dpr: 1 }; cam.x = cam.y = null;
-    look.camera(stage, view, cam, 0); cx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s); look.under(cx, stage, view, cam, kit, 1); look.over(cx, stage, view, cam, kit, 1);
+    Art.size(s); look.camera(stage, view, cam, 0); cx.setTransform(s, 0, 0, s, -cam.x * s, -cam.y * s); look.under(cx, stage, view, cam, kit, 1); look.over(cx, stage, view, cam, kit, 1);
     const pen = to.getContext("2d"), k = Math.max(to.width / w, to.height / h); pen.drawImage(cv, 0, 0, w, h, (to.width - w * k) / 2, (to.height - h * k) / 2, w * k, h * k);
     ({ stage, view } = was); cam.x = was.x; cam.y = was.y;
   }
@@ -878,9 +832,9 @@
     if (mode === "play") step(dt);
     const lead = stage.players[ME], look = lookNow(), t = now / 1000; look.camera(stage, view, cam, dt);
     cx.setTransform(view.s, 0, 0, view.s, -cam.x * view.s, -cam.y * view.s);
-    stepShouts(dt);
-    look.under(cx, stage, view, cam, kit, t); Shout.draw(cx, shouts.list, colorOf, t, calm, letters());     // behind everything the game is played with: a word never hides a blob, a star or an edge
-    look.over(cx, stage, view, cam, kit, t); drawFx();
+    stepShouts(dt); Art.size(view.s);
+    look.under(cx, stage, view, cam, kit, t); Shout.draw(cx, shouts.list, colorOf, t, calm);     // behind everything the game is played with: a word never hides a blob, a star or an edge
+    look.over(cx, stage, view, cam, kit, t); if (Art.loaded) bits.draw(cx);
     if (mode === "play") {
       $("lvl").style.width = pct(lastDb) + "%"; $("thr").style.left = pct(onLevel()) + "%";
       $("stat").textContent = `${free ? stage.level.name : `${match.round + 1}/${match.count}판`} · 별 ${lead.stars} · ${oops(stage.level)} ${lead.falls} · ${stage.level.limit ? Math.ceil(stage.level.limit - stage.t) + "초 남음" : stage.t.toFixed(1) + "초"}${keyboardOnly ? " · 키보드" : ""}`;

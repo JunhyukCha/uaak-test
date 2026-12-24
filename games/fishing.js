@@ -65,7 +65,7 @@
           for (const p of g.players) { const L = p.line, bob = Math.sin(t * 2 + p.i) * 3, y = N.sea + bob, hx = p.x + 30;
             A.line([[p.x + 8, y - 40], [hx, y - 84]], C.ink, 7); A.line([[p.x + 8, y - 40], [hx, y - 84]], C.wood, 3); A.line([[hx, y - 84], [hx, L.state === "in" ? y - 30 : L.y]], C.ink, 2);
             A.arc(hx - 5, (L.state === "in" ? y - 30 : L.y) + 2, 6, 0, 3, C.ink, 4);
-            A.blob(p, p.x - 6, y - 26, 0.95, 0, t); if (p.hat) A.at(p.x - 6, y - 66, 0.1, 1, () => A.poly([[-14, -16], [6, -16], [6, 2], [22, 8], [22, 16], [-14, 16]], "#8a5a2b", 4));
+            A.blob(p, p.x - 6, y - 26, 0.95, 0, t); if (p.hat) A.at(p.x - 6, y - 72, 0.1, 1, () => A.poly([[-14, -16], [6, -16], [6, 2], [22, 8], [22, 16], [-14, 16]], "#8a5a2b", 4));
             A.poly([[p.x - 54, y - 14], [p.x + 44, y - 14], [p.x + 28, y + 16], [p.x - 38, y + 16]], C.team[p.i], 4); A.line([[p.x - 46, y - 2], [p.x + 37, y - 2]], C.ink, 3); }
         },
       };

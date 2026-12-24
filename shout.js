@@ -9,7 +9,7 @@
   const WAVE = { speed: 120, most: 120 };     // the wave after a held sound grows this many units a second, up to the most
   const SIDE = [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5, 2.1, -2.1, 2.8, -2.8];      // spots tried left and right of the head; at 1 the word is just beside the blob
   const FADE = 0.18, SUB = 17;                // seconds a word takes to go; height of the small line under a word
-  const LOOK = { font: "Jua, sans-serif", ink: "#1e1b2e", paper: "#fffaf0", line: 0.14, least: 4.5, head: R };        // line: thickness of the ink around a letter, in letter heights, and never less than least; head: from the middle of a blob to the top of its head. A stage may bring its own (words in run_draw.js)
+  const LOOK = { font: "Jua, sans-serif", ink: "#141821", paper: "#ffffff", line: 0.1, least: 3, head: 56 };        // line: thickness of the ink around a letter, in letter heights, and never less than least; head: from the middle of a blob to the top of whatever grows on its head
   const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
   const shared = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));   // area two boxes have in common
 

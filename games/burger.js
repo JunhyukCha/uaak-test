@@ -33,7 +33,7 @@
           const now = made % 5, done = Math.floor(made / 5); ORDER.forEach((k, i) => { const y = 340 - i * 52, on = i === now && made < list.length; if (on) A.box(574, y - 25, 134, 50, 10, C.sun, 3); A.faint(i > now ? 0.45 : 1, () => bit(A, k, 641, y, 0.72)); if (i < now) A.text("✓", 700, y, 26, C.leaf, C.ink); }); A.text(`${done + (made < list.length ? 1 : 0)} / 2`, 641, 414, 24, C.paper, C.ink);
           for (const f of food) { if (f.kind === list[made]) A.disc(f.x, f.y, 44, null, 4, C.sun); bit(A, f.kind, f.x, f.y, 1, f.a); }
           if (mouse) A.at(mouse.x, GY - 13, 0, mouse.way, () => { A.line([[-20, 0], [-44, -10 + Math.sin(t * 20) * 5]], C.ink, 4); A.oval(0, 0, 24, 14, C.stone, 4); A.disc(12, -13, 8, C.pink, 3); A.disc(17, -2, 2.5, C.ink, 0); A.disc(25, 2, 3.5, C.pink, 2); }, 1);
-          for (const p of g.players) { A.blob(p, p.x, p.y, 1.05, p.stun ? Math.sin(t * 30) * 0.2 : 0, t); if (p.stuck) bit(A, p.stuck, p.x, p.y - 30, 1, Math.sin(t * 9) * 0.1); else { A.oval(p.x, p.y - R - 3, 34, 6, C.white, 3); } }
+          for (const p of g.players) { A.blob(p, p.x, p.y, 1.05, p.stun ? Math.sin(t * 30) * 0.2 : 0, t); if (p.stuck) bit(A, p.stuck, p.x, p.y - 42, 1, Math.sin(t * 9) * 0.1); else A.oval(p.x, p.y - R - 12, 34, 6, C.white, 3); }
         },
       };
       function bit(A, k, x, y, s, a = 0) { const { C } = A; A.at(x, y, a, s, () => {
