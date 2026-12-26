@@ -31,7 +31,7 @@
           }
           for (const b of boxes) if (b.gone) b.gone += dt;
         },
-        focus: () => ({ x: g.players[0].x + 130 }),
+        focus: () => ({ x: g.me.x + 130 }),
         pilot(p, lag) {
           if (p.goalT || p.caught || doll.state === "look" || doll.seen || doll.t < 0.05) return {}; const left = doll.all - doll.t; if (left < 0.4 + lag * 0.4) return {};       // the sound itself is heard, not only the word: not before the doll has turned away
           const box = boxes.some((b) => !b.gone && b.x > p.x && b.x - p.x < 34 + R + 70), m = mud.some((q) => q.x > p.x && q.x - p.x < 34 + Math.max(60, p.vx) * (lag + 0.16)); if (left > lag + 0.55) { if (box) return { action: 0.6, steer: 1 }; if (m && p.ground) return { jump: 0.6, steer: 1 }; } else if (box || m) return {};

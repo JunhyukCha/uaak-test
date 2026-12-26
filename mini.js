@@ -4,7 +4,7 @@
 //   cmd(p, id, loud)  a word was understood. While 오른쪽/왼쪽 goes on, p.walk is 1/-1 and p.loud how loud it is.
 //   step(dt)          time goes on
 //   pilot(p, lag)     what a careful player would shout now, if it takes lag seconds to be understood: { steer: -1|0|1, jump: 0 or loudness, action: 0 or loudness }. For the tests, the made-up friends and fits(). It only looks: it changes nothing.
-//   under(A, t) / over(A, t)   the picture, behind and in front of the shouted words. A is the pen of mini_draw.js. Rules never read anything from here.
+//   under(A, t) / over(A, t)   the picture, behind and in front of the shouted words. A is the pen of mini_draw.js. Rules never read anything from here. The player at this screen is g.me: only here and in focus()
 //   and if needed: voice(p) somebody starts making a sound, end(p) a held sound stops, focus() where the camera looks ({ x } or { x, y }), after(dt) moves on after the end
 // No screen, no sound and no microphone in the rules. Also runs in node (tools/test/mini_test.js).
 (function (root) {
@@ -24,12 +24,12 @@
   function createStage(level, count = 1, fx = () => {}, rnd = Math.random) {
     const players = Array.from({ length: count }, (_, i) => ({ i, x: W / 2 + (i - (count - 1) / 2) * 70, y: GY - R, vx: 0, vy: 0, face: 1, ground: true, walk: 0, loud: 0, squash: 0, mouth: "smile", mouthT: 0, wob: 0, dead: 0,
       falls: 0, stars: 0, heard: 0, unknown: 0, goalT: 0, tap: 0, held: 0, since: 0 }));
-    let t = 0, go = false, over = false, last = 0;
+    let t = 0, go = false, over = false, last = 0, me = 0;      // me: the player at this screen. Only for the picture (g.me): on two computers the rules must go the same way
     const g = {
       level, players, count, W, H, GY, R, clamp, mix, rnd, fx: (name, p, d) => fx(name, p || players[last], d),
       any: (a, b) => a + rnd() * (b - a), pick: (list) => list[Math.floor(rnd() * list.length)],
       shuffle: (list) => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; },
-      get t() { return t; }, get go() { return go; }, get over() { return over; }, get lead() { return players[last]; },       // lead: who shouted last. In a game with one shared thing the stars go to them.
+      get t() { return t; }, get go() { return go; }, get over() { return over; }, get lead() { return players[last]; }, get me() { return players[me]; },       // lead: who shouted last. In a game with one shared thing the stars go to them.
       star(p, x, y, n = 1) { p.stars = Math.min(STARS, p.stars + n); p.mouth = "smile"; fx("star", p, { x, y }); },
       oops(p, x, y, text = "") { p.falls++; p.wob = 1; p.mouth = "wave"; p.mouthT = 0.7; fx("oops", p, { x, y, text }); },
       say(p, x, y, text) { fx("say", p, { x, y, text }); },       // a short word in the picture: 딱!, 좋아!
@@ -75,7 +75,7 @@
       return out;
     }
     return { kind: "mini", outro: 1.4, level, game, players, command, onset, hold, release, step, pilot, fits,
-      get t() { return t; }, get go() { return go; },
+      get t() { return t; }, get go() { return go; }, get me() { return me; }, set me(i) { me = i; },
       get done() { return players.every((p) => p.goalT > 0); },
       results: () => players.map((p) => ({ stars: p.stars, sec: p.goalT, falls: p.falls, heard: p.heard, unknown: p.unknown, fast: level.fast })) };
   }

@@ -26,7 +26,7 @@
             if (b.state === "awake") { const p = b.after; if (b.t > 0.6) { const dx = p.x - b.x, dy = p.y - 10 - b.y, l = Math.hypot(dx, dy) || 1; b.x += dx / l * N.bat * dt; b.y += dy / l * N.bat * dt + Math.sin(b.t * 12) * 1.2; if (l < 38 && !p.dead) { p.vx = -p.face * 420; p.vy = -320; g.oops(p, p.x, p.y - 20, "앙!"); b.state = "gone"; b.t = 0; } if (l > 700) b.state = "gone"; } }
             else if (b.state === "gone" && b.t < 3) { b.x += 180 * dt; b.y -= 260 * dt; } }
         },
-        focus: () => ({ x: g.players[0].x + 120 }),
+        focus: () => ({ x: g.me.x + 120 }),
         pilot(p, lag) {
           if (p.dead > 0) return {}; if (p.goalT) return {}; if (bats.some((b) => b.state === "awake" && Math.hypot(b.x - p.x, b.y - p.y) < 360)) return { action: 0.6, steer: p.walk };
           if (!p.ground) return p.vx < 200 || p.walk ? { steer: 1, loud: 0.4 } : {};
