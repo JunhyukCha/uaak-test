@@ -19,8 +19,8 @@ modes:
   automation: collaborative
 
 platform:
-  multiplayer: false
-  online: false
+  multiplayer: true
+  online: true
   targets: [Web, PC]
   primary_input: "Voice"
 

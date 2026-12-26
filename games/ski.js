@@ -30,7 +30,7 @@
           }
           if (g.players.every((p) => p.state === "done")) g.finish();
         },
-        focus() { const p = g.players[0], low = p.state === "fly" ? g.mix(p.y, hill(p.x), 0.55) : p.y; return { x: p.x + 150, y: g.clamp(low, p.y - 60, p.y + 230) }; },
+        focus() { const p = g.me, low = p.state === "fly" ? g.mix(p.y, hill(p.x), 0.55) : p.y; return { x: p.x + 150, y: g.clamp(low, p.y - 60, p.y + 230) }; },
         pilot(p, lag) {
           if (p.state === "run") return p.x + p.v * 0.82 * (lag + 0.12) > N.edge - 30 && !p.power ? { jump: 0.9, steer: 1 } : { steer: 1, loud: 0.7 };
           if (p.state !== "fly") return {}; if (!p.land && down(p) < lag + 0.75) return { action: 0.6 };
@@ -46,7 +46,7 @@
             if (p.state === "fly") A.faint(0.25, () => A.oval(p.x, hill(p.x), 30, 8, C.ink, 0));
             A.at(p.x, p.y + 24, turn, 1, () => { A.rope([[-42, 0], [34, 0], [48, -9]], C.team[(p.i + 1) % 4], 4); A.blob(p, 0, p.land > 0 && p.state === "fly" ? -16 : -25, 1, 0, t); });
             if (p.state === "run" && p.v > 260) for (let i = 0; i < 3; i++) A.faint(0.7, () => A.line([[p.x - 50 - i * 22, p.y + i * 12 - 6], [p.x - 92 - i * 22, p.y + i * 12 - 22]], C.white, 5)); }
-          const me = g.players[0], Y = v.y + Math.max(142, v.h * 0.16); A.text(`${Math.min(N.jumps, me.n + 1)}번째 점프 / ${N.jumps}`, v.x + v.w / 2, Y, 26, C.paper, C.ink); if (me.state === "run") A.bar(v.x + v.w / 2 - 110, Y + 22, 220, 18, me.v / N.most, me.v > 420 ? C.tomato : C.sun);
+          const me = g.me, Y = v.y + Math.max(142, v.h * 0.16); A.text(`${Math.min(N.jumps, me.n + 1)}번째 점프 / ${N.jumps}`, v.x + v.w / 2, Y, 26, C.paper, C.ink); if (me.state === "run") A.bar(v.x + v.w / 2 - 110, Y + 22, 220, 18, me.v / N.most, me.v > 420 ? C.tomato : C.sun);
           if (me.state === "fly" && down(me) < 1) A.text(A.word("action") + "!", me.x + 90, me.y - 40, 40, C.sun, C.ink);
         },
       };
