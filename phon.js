@@ -49,13 +49,13 @@
     };
     return (x16) => (queue = queue.then(() => once(x16), () => once(x16)));
   }
-  // the same in a thread of its own (phon_worker.js); .apart says so. The bytes are handed over, not copied
+  // the same in a thread of its own (phon_worker.js); .apart says so
   async function loadPhonApart(url, bytes) {
     const w = new Worker(url), wait = new Map(); let n = 0;
-    const ask = (m, give) => new Promise((ok, no) => { wait.set(++n, { ok, no }); w.postMessage({ ...m, id: n }, give); });
+    const ask = (m) => new Promise((ok, no) => { wait.set(++n, { ok, no }); w.postMessage({ ...m, id: n }); });      // the bytes are copied, not handed over: models.js may still be keeping them
     w.onmessage = ({ data }) => { const p = wait.get(data.id); wait.delete(data.id); if (p) data.error ? p.no(new Error(data.error)) : p.ok(data.L); };
     w.onerror = (e) => { for (const p of wait.values()) p.no(new Error(e.message || "worker")); wait.clear(); };
-    try { await ask({ model: bytes }, [bytes.buffer]); } catch (e) { w.terminate(); throw e; }
+    try { await ask({ model: bytes }); } catch (e) { w.terminate(); throw e; }
     const run = async (x16) => { const L = await ask({ x: x16 }), V = TOK.length, out = []; for (let i = 0; i < L.length; i += V) out.push(L.subarray(i, i + V)); return out; };
     run.apart = true; return run;
   }

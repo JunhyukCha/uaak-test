@@ -17,10 +17,12 @@
   <div class="chips" id="chips"></div>
   <div id="stat"></div>
   <div class="tools"><button id="recal" type="button" aria-label="처음 화면" title="처음 화면"></button><button id="restart" type="button" aria-label="처음부터" title="처음부터"></button><button id="gear" type="button" aria-label="설정" title="설정" aria-expanded="false" aria-controls="gear-box"></button>
-    <div id="gear-box" hidden><button id="tune-open" type="button">조절판</button><button id="judge" type="button">판정: 보통</button><button id="diag" type="button">진단 저장</button></div></div>
+    <div id="gear-box" hidden><button id="fvoice" type="button">친구 목소리: 켜짐</button><button id="tune-open" type="button">조절판</button><button id="judge" type="button">판정: 보통</button><button id="diag" type="button">진단 저장</button></div></div>
 </div>
+<p id="fnote" role="status" hidden></p>
 <div id="overlay"><div class="card" id="card" role="dialog" aria-live="polite"></div></div>
 
+<script src="models.js"></script>
 <script src="lib/ort.wasm.min.js"></script>
 <script src="voice.js"></script>
 <script src="phon.js"></script>
@@ -56,6 +58,7 @@
 <script src="games/memory.js"></script>
 <script src="games/choir.js"></script>
 <!-- /games -->
+<script src="sync.js"></script>
 <script src="shout.js"></script>
 <script src="friends.js"></script>
 <script src="art/frames.js"></script>
@@ -64,6 +67,8 @@
 <script src="run_draw.js"></script>
 <script src="ride_draw.js"></script>
 <script src="mini_draw.js"></script>
+<script src="net.js"></script>
+<script src="duo.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

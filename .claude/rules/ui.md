@@ -10,6 +10,7 @@ paths:
   - "/run_draw.js"
   - "/ride_draw.js"
   - "/mini_draw.js"
+  - "/duo.js"
 ---
 
 # 화면 코드 규칙
