@@ -99,7 +99,7 @@
     Art.star(cx, s.x, s.y + (kit.calm ? 0 : Math.sin(t * 3 + i) * 4), kit.calm ? 0 : Math.sin(t * 2 + i * 1.7) * 0.12);
   }
   function flower(cx, f, t) {                 // it opens where somebody shouted, in the colour of whoever it was
-    const a = t - f.born, n = a < 0.09 ? "bud" : a < 0.2 ? "half" : f.kind, k = f.k * (a > 1 ? 1 : 1 - Math.exp(-11 * a) * Math.cos(19 * a) * 0.9);
+    const a = Math.max(0, t - f.born), n = a < 0.09 ? "bud" : a < 0.2 ? "half" : f.kind, k = f.k * (a > 1 ? 1 : 1 - Math.exp(-11 * a) * Math.cos(19 * a) * 0.9);
     cx.save(); cx.translate(f.x, f.y + 3); cx.transform(f.way, 0, Math.sin(t * 1.6 + f.x) * 0.04, 1, 0, 0); thing(cx, `${n}_${who(f.i)}`, 0, 0, k); cx.restore();
   }
 
