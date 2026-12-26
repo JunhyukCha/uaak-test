@@ -51,20 +51,25 @@
 
   async function loadModel() {            // Silero VAD (2 MB) + the sound model on the ONNX runtime; once per visit
     ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
-    if (!vad) vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
-    if (!presetEmbed) presetEmbed = await Voice.loadEmbed(ort, new URL("lib/preset.onnx", location.href).href);   // both modes use it
-    if (!embed) embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
-    if (!bank.model) bank.model = await (await fetch(new URL("lib/follow.json", location.href))).json();
+    if (!vad) vad = await unpack("silero_vad_v5.onnx", (b) => Voice.loadVad(ort, b));
+    if (!presetEmbed) presetEmbed = await unpack("preset.onnx", (b) => Voice.loadEmbed(ort, b));   // both modes use it
+    if (!embed) embed = await unpack("fingerprint.onnx", (b) => Voice.loadEmbed(ort, b));
+    if (!bank.model) bank.model = await unpack("follow.json", (b) => JSON.parse(new TextDecoder().decode(b)));
     return vad;
   }
-  // everything is fetched as soon as the page opens, so the buttons do not wait
+  async function unpack(name, make, onPart) {      // models.js has been fetching the file since the page opened
+    const bytes = await Models.take(name, onPart); await offStage();
+    try { return await make(bytes); } catch (e) { Models.forget(name); throw e; }
+  }
+  const offStage = () => new Promise((ok) => { const look = () => (mode === "play" ? setTimeout(look, 300) : ok()); look(); });      // unpacking the big model stops the page for about a second: never in the middle of a game
+  // everything is unpacked as soon as it is here, so the buttons do not wait
   let prepText = "";
   const prep = (s) => { prepText = s; const el = $("prep"); if (el) el.textContent = s; };
   let modelsLoading = null;
   function loadModelOnce() { if (!modelsLoading) modelsLoading = loadModel().catch((e) => { modelsLoading = null; throw e; }); return modelsLoading; }
   async function preloadAll() {
     try { prep("준비 중… 소리 인식 모델"); await loadModelOnce(); } catch (e) { prep("소리 인식 모델을 못 받았어요. 새로고침해 주세요."); return; }
-    await loadPhonModel();
+    prep("준비 중… 발음 확인 모델"); await loadPhonModel();
     prep(phon ? "준비 완료 ✓" : "발음 확인 모델을 못 받았어요(따라하기 검사 없이 해요). 새로고침하면 다시 받아요.");
   }
   function makeEngine() {
@@ -326,20 +331,12 @@
   }
   async function beginPreset(next) { usePreset = true; if (await openMic()) next(); }
   // 글자로 확인: a universal phone recognizer checks that each take is the written sound (any sound, nothing per word)
-  let phon = null, phonLoading = null;
+  let phon = null, phonLoading = null, phonPart = "";      // phonPart: how much of the model is here
   const PHON_THR = -1.3;   // per written phone: how far from what the recognizer heard
   function loadPhonModel() {
-    if (!phonLoading) phonLoading = fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got) => prep(`준비 중… 발음 확인 모델 ${Math.min(99, Math.round((got / 70.7e6) * 100))}%`))   // 70.7 MB unpacked (the server may send it compressed)
-      .then((bytes) => Phon.loadPhon(ort, bytes)).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
+    if (!phonLoading) phonLoading = unpack("zipa.int8.onnx", (b) => Phon.loadPhon(ort, b), (part) => { phonPart = Math.min(99, Math.round(part * 100)) + "%"; prep(`발음 확인 모델 ${phonPart} · 다 받기 전에 먼저 시작해도 돼요`); if ($("part")) $("part").textContent = phonPart; })
+      .then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
     return phonLoading;
-  }
-  async function fetchBytes(url, onProg) {
-    const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status);
-    const total = +r.headers.get("content-length") || 0;
-    if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
-    const rd = r.body.getReader(), parts = []; let got = 0, last = 0;
-    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (got - last > 1e6) { last = got; onProg(got, total); } }
-    const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
   }
   async function phonCheck(s, r) {          // null = no model; { failed } = could not check this take (never hangs)
     if (!phon) return null;
@@ -398,7 +395,6 @@
     try {
       usePreset = false;
       if (!(await openMic())) return;
-      if (!phon) { $("msg").textContent = "발음 확인 모델 받는 중… 조금만 기다려 주세요"; await loadPhonModel(); if ($("msg")) $("msg").textContent = ""; }
       if (mode !== "title") return;
       if (fresh) bank.clear(); else { restore(); loadVoices(); }
       heardRoom = false;
@@ -497,6 +493,7 @@
     const todo = SOUNDS.map((_, i) => i).filter((i) => (bank.bank[SOUNDS[i].key] || []).length < TAKES).sort((a, b) => (a === slot) - (b === slot));   // the new word last
     $("hud").hidden = true;
     if (todo.length && !heardRoom) { await quiet(); heardRoom = true; }
+    if (todo.length && !phon) await checkReady();
     for (let k = 0; k < todo.length; k++) if ((await teach(todo[k], k + 1, todo.length, todo[k] === slot)) === "swap") return false;
     for (let n = 0; n < 3; n++) {           // a take that is closer to another of the player's sounds: record that sound again
       const { confused } = bank.tune();
@@ -518,6 +515,13 @@
     return ask((done) => {
       show(`<h2>${h}</h2><p>${p}</p><div class="row"><button class="go" id="b1" type="button">좋아요</button>${canSwap ? SWAP : ""}</div>`, "sad");
       $("b1").onclick = () => done(); if (canSwap) $("swap").onclick = () => done("swap");
+    });
+  }
+  // the big model checks what is said in the follow-along, so this is the first place that needs it. Nearly always it is here by now
+  function checkReady() {
+    return ask((done) => {
+      show(`<h2>잠깐만요!</h2><p>발음을 확인해 주는 파일을 받고 있어요. 처음 한 번만 받으면 돼요.</p><p class="msg" id="part">${phonPart}</p><div class="row">${HOME}</div>`, "breath");
+      loadPhonModel().then(() => done());      // without it the follow-along goes on unchecked
     });
   }
   function quiet() {

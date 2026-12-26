@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const b = await chromium.launch(), errs = [];
   const open = async (viewport, q = "") => {
     const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
-    await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(`http://localhost:${srv.address().port}/${q}`); await pg.waitForSelector("#w0");             // the sound models are not needed here
+    await pg.route("**/*.onnx*", (r) => r.abort()); await pg.goto(`http://localhost:${srv.address().port}/${q}`); await pg.waitForSelector("#w0");             // the sound models are not needed here
     await pg.evaluate(async () => { let now = performance.now(), queue = []; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100)); window.go = (n, dt = 1000 / 30) => { while (n--) { now += dt; const q = queue; queue = []; q.forEach((f) => f(now)); } }; });
     return pg;
   };

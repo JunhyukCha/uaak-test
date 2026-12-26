@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const b = await chromium.launch(), url = `http://localhost:${srv.address().port}/`, errs = [];
   const open = async (viewport, q = "", only = false) => {
     const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300)));
-    await pg.route("**/*.onnx", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0");             // the sound models are not needed here
+    await pg.route("**/*.onnx*", (r) => r.abort()); await pg.goto(url + q); await pg.waitForSelector("#w0");             // the sound models are not needed here
     if (only) { await pg.click("#more"); await pg.click("#freekeys"); await pg.click('.games button:has-text("욕조 타기")'); } else { await pg.click("#b3"); await pg.click("#list"); await pg.click("#b1"); }
     await pg.waitForSelector(".test"); await pg.click("#b1"); await pg.waitForFunction(() => __uaak.mode === "play" && __uaak.P.ground);
     await pg.evaluate(async () => {                       // from here on time only passes in go(); keys come from a careful rider (Ride.pilot)

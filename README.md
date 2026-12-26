@@ -88,7 +88,7 @@
 - "너무 비슷해요" 검사: 판정 모델이 그 따라하기를 다른 소리라고 확실히 볼 때만 다시 시킴
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 
-`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리).
+`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리). 모델 파일은 `models.js`가 받아서 브라우저에 남김.
 
 ## 가져온 틀
 
