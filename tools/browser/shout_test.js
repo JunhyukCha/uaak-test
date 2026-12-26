@@ -23,6 +23,17 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   await pg.waitForFunction(() => __uaak.P.ground && !__uaak.P.dead); await pg.keyboard.press("Shift+Space"); await pg.waitForTimeout(100); const loud = await words(pg); assert(loud[0].size > jump[0].size * 1.25, `louder is bigger: ${jump[0].size} ${loud[0].size}`);
   await pg.close();
 
+  // a slow computer: the picture is drawn 150 ms after its time, just when somebody shouts. The flower that opens there stays the size of a flower (42 units high at most 1.17 times as big, and a little more while it springs open)
+  const late = async () => {
+    const pg = await open({ width: 900, height: 600 }), high = await pg.evaluate(async () => {
+      let queue = [], high = 0; requestAnimationFrame = (f) => queue.push(f); await new Promise((ok) => setTimeout(ok, 100));
+      const flowers = Object.entries(ArtFrames.things).filter(([n]) => /^(bud|half|open|side)_/.test(n)).map(([, f]) => f), draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (i, ...a) { const { c, k } = Art.fit("things"); if (i === c && a.length === 8 && flowers.some((f) => Math.abs(f[0] * k - a[0]) < 0.01 && Math.abs(f[1] * k - a[1]) < 0.01)) high = Math.max(high, Math.abs(a[7])); return draw.call(this, i, ...a); };
+      __uaak.shout(0, "right", 0.6, "우~"); for (let k = 0; k < 60; k++) { __uaak.hold(0, 0.6); const q = queue; queue = []; q.forEach((f) => f(performance.now() - 150)); await new Promise((ok) => setTimeout(ok, 16)); } return high;
+    });
+    await pg.close(); assert(high > 20 && high < 60, `a flower is ${Math.round(high)} units high on a slow computer`);
+  };
+
   // four players at once, on a clock that only moves when told: the picture with the words against the same moment without them
   const crowd = async ([name, viewport]) => {
     const pg = await open(viewport, "?friends=3");
@@ -48,7 +59,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
     if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, `shout_${name}.png`) });
     await pg.close(); return r.map((x) => ({ name, ...x }));
   };
-  const found = (await Promise.all([["pc", { width: 1280, height: 720 }], ["phone", { width: 390, height: 780 }], ["phone-side", { width: 844, height: 390 }]].map(crowd))).flat();
+  const [, ...found] = (await Promise.all([late(), ...[["pc", { width: 1280, height: 720 }], ["phone", { width: 390, height: 780 }], ["phone-side", { width: 844, height: 390 }]].map(crowd)])).flat();
   console.table(found);
   for (const f of found) { const at = JSON.stringify(f); assert.strictEqual(f.n, 4, at); assert(f["words %"] < 6.5, at); assert(f["things in front %"] > 10, at); assert.strictEqual(f.hidden, 0, at); assert(f["two words share %"] < 25, at); }          // of the two that share the most, over the time they stand there: they may brush past each other while they find their spots
   assert.deepStrictEqual(errs, []); console.log("ok"); await b.close(); srv.close();

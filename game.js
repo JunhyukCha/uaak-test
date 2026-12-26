@@ -232,6 +232,7 @@
     overlay.hidden = false; overlay.className = big; $("hud").hidden = true; Front.scene(big); Front.set(mood); swapCard(html); const h = $("home"); if (h) h.onclick = () => title();
   };
   const hide = () => { overlay.hidden = true; Front.scene(""); swapCard(""); };
+  const wide = (text) => [...text].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\ud7ff\uf900-\ufaff\uff00-\uff60]/.test(c) ? 1 : 0.62), 0).toFixed(2);      // how wide a word is, counted in Korean letters: ui.css writes a wide one smaller where there is little room
   const bigWord = (text, id = "") => `<div class="big"${id && ` id="${id}"`} style="--n:${Math.max(3, [...text].length)}">${text}</div>`;   // a long word is written smaller, on one line
   const HOME = `<button id="home" type="button">${icon("home")}처음 화면</button>`;
   // A card the player answers. Going back to the first screen raises flow: whatever an older card was waiting for then never goes on.
@@ -627,7 +628,7 @@
       <h2>${before ? `다음은 ${next.name}!` : next ? `${next.name}!` : "소리 테스트"}</h2>
       ${next ? `<p>${next.tip}</p>` : ""}
       ${before && changed.length === 1 ? `<p>말은 그대로예요.${changed.map((s) => ` '${s.key}'${topic(s.key)} 이제 <b>${next.does[s.id]}</b>!`).join("")}</p>` : before ? "<p>말은 그대로, 하는 일이 바뀌어요!</p>" : keyboardOnly ? "" : `<p>하나씩 외쳐 보세요. 맞는 칸에 불이 들어오면 성공!</p>`}
-      <div class="try"><div class="test">${SOUNDS.map((s, i) => `<div id="t-${s.key}"${fresh[i] ? ' class="new"' : ""}>${icon(s.id)}<b${bare(s.key).length > 2 ? ' class="long"' : ""}>${s.key}</b><small>${next ? next.does[s.id] : s.act}</small>${keyboardOnly ? `<small>${KEYS[s.id]}</small>` : `<button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button>`}</div>`).join("")}</div>
+      <div class="try"><div class="test">${SOUNDS.map((s, i) => `<div id="t-${s.key}"${fresh[i] ? ' class="new"' : ""}>${icon(s.id)}<b style="--n:${wide(s.key)}">${s.key}</b><small>${next ? next.does[s.id] : s.act}</small>${keyboardOnly ? `<small>${KEYS[s.id]}</small>` : `<button class="play" type="button" data-k="${s.key}" aria-label="내 '${s.key}' 들어보기">▶ 내 소리</button>`}</div>`).join("")}</div>
       <div>${keyboardOnly ? `<div class="row"><button class="go" id="b1" type="button">출발!</button>${HOME}</div>` : `<p id="tres" class="small">&nbsp;</p><div class="bar"><i id="lb"></i><u id="lt"></u></div>
       <div class="row"><button class="go" id="b1" type="button">${match ? "출발!" : "게임 시작"}</button>${match ? "" : `<button class="alt" id="same" type="button">이 말 그대로 시작</button>`}${HOME}</div>
       <details${match ? "" : " open"}><summary>소리가 이상할 때</summary>
@@ -719,7 +720,7 @@
     cancelAnimationFrame(barTimer);
   }
   function renderChips() {
-    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.id}" data-k="${s.key}" title="내 '${s.key}' 들어보기${s.rom ? ` [${s.rom}]` : ""}">${icon(s.id)}<b>${s.key || "?"}</b><small>${stage.level.does[s.id]}</small></button>`).join("");
+    $("chips").innerHTML = SOUNDS.map((s) => `<button class="chip" type="button" id="c-${s.id}" data-k="${s.key}" title="내 '${s.key}' 들어보기${s.rom ? ` [${s.rom}]` : ""}">${icon(s.id)}<b style="--n:${wide(s.key || "?")}">${s.key || "?"}</b><small>${stage.level.does[s.id]}</small></button>`).join("");
     $("stat").innerHTML = `${keyboardOnly ? `<span>${icon("keys")}</span>` : `<span class="meter" title="마이크 소리 크기"><i id="lvl"></i><u id="thr"></u></span>`}${duo.on ? `<span>${duo.face(ME)}<b id="n-star"></b></span><span>${duo.face(1 - ME)}<b id="n-star2"></b></span>` : `<span>${icon("star")}<b id="n-star"></b></span>`}<span>${oops(stage.level)} <b id="n-oops"></b></span><span>${icon("clock")}<b id="n-time"></b></span><span>${free ? stage.level.name : `${match.round + 1}/${match.count}판`}</span>`;
     if (duo.on) duo.faces();
     $("chips").querySelectorAll(".chip").forEach((c) => (c.onclick = () => { playVoice((voices[c.dataset.k] || [])[0]); c.blur(); }));      // blur: the space bar is 점프, not this button again

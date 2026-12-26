@@ -53,10 +53,9 @@ button{cursor:pointer}
 
 /* the four words on notes of paper */
 .test{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5em;margin-top:.9em}
-.test div{position:relative;display:flex;flex-direction:column;align-items:center;border:solid transparent;border-width:.6em .3em .55em;border-image:url(art/ui_note.webp) 38 fill/.86em;transition:transform .1s}
+.test div{container-type:inline-size;position:relative;display:flex;flex-direction:column;align-items:center;border:solid transparent;border-width:.6em .3em .55em;border-image:url(art/ui_note.webp) 38 fill/.86em;transition:transform .1s}
 .test div>.i{margin:-1.15em 0 -.1em}
-.test div b{font-size:2em;font-weight:400;line-height:1.2}
-.test div b.long{font-size:1.35em;line-height:1.75;overflow-wrap:anywhere}
+.test div b{font-size:1.35em;font-size:min(2em,calc(97cqw/var(--n)));font-weight:400;line-height:calc(var(--f)*2.4);white-space:nowrap}      /* --n: how many letters wide the word is (game.js) */
 .test div.hit{transform:translateY(-.35em) rotate(-2deg) scale(1.07);filter:drop-shadow(0 0 .25em #fff) drop-shadow(0 0 .5em var(--sun)) saturate(1.5)}
 .test div:first-child{transform-origin:0 60%}.test div:last-child{transform-origin:100% 60%}
 .test div.new b{color:var(--tomato)}
@@ -100,7 +99,7 @@ body:not(.duo) #fvoice,body.duo #restart,body.duo #tune-open,body.duo #tune{disp
 
 /* ---------- the big picture behind the first screen and behind the last points ---------- */
 #scene{position:fixed;inset:0;overflow:hidden;--h:100vh;--at:.24;--up:.56;background:var(--sea)}      /* --h: how high the picture is at least; --at, --up: which part stays in sight on a narrow or a flat screen (0 = its left, its upper edge) */
-#scene.star{--up:.12;background:#8f7cc4}#scene.tub{--up:.1;background:#1c2c6e}
+#scene.star{--up:.12;background:#a97fd9}#scene.tub{--up:.1;background:#2a4087}
 #scene .frame{position:absolute;top:calc((var(--h) - max(var(--h),56.25vw))*var(--up));height:max(var(--h),56.25vw);width:max(100vw,calc(var(--h)*16/9));left:calc((100vw - max(100vw,var(--h)*16/9))*var(--at));animation:boom 2.6s infinite}
 #scene img,#scene svg{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
 #scene text{font-family:var(--ui);text-anchor:middle;dominant-baseline:central;stroke:var(--ink);stroke-width:14;paint-order:stroke;stroke-linejoin:round;animation:yell 10.4s infinite}
@@ -137,7 +136,7 @@ body:not(.duo) #fvoice,body.duo #restart,body.duo #tune-open,body.duo #tune{disp
 
 /* ---------- over a game ---------- */
 #hud{position:fixed;left:0;right:0;top:0;padding:max(.45em,env(safe-area-inset-top)) max(.6em,env(safe-area-inset-right)) 0 max(.6em,env(safe-area-inset-left));display:flex;gap:.4em .7em;align-items:flex-start;pointer-events:none}
-.chips{display:grid;grid-template-columns:repeat(4,auto);gap:.35em;pointer-events:auto}
+.chips{flex:none;display:grid;grid-template-columns:repeat(4,auto);gap:.35em;pointer-events:auto}
 .chip{appearance:none;background:none;display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:.35em;text-align:left;line-height:1.1;padding:0;border:solid transparent;border-width:.3em .75em .35em .4em;border-image:url(art/ui_note.webp) 38 fill/.7em;transition:transform .08s,filter .08s}
 .chip .i{grid-row:1/3;width:2.2em;height:2.2em;margin:0}
 .chip b{font-size:1.35em;font-weight:400;white-space:nowrap}
@@ -151,7 +150,7 @@ body:not(.duo) #fvoice,body.duo #restart,body.duo #tune-open,body.duo #tune{disp
 .meter{width:4.6em;height:1.45em;border:solid transparent;border-width:.3em .34em;border-image:url(art/ui_well.webp) 34 34 28 34 fill/.55em .55em .45em;position:relative}
 .meter i{position:absolute;inset:0 auto 0 0;width:0;background:var(--leaf);border-radius:.2em}
 .meter u{position:absolute;top:-.1em;bottom:-.1em;width:.18em;background:var(--tomato)}
-.tools{display:flex;gap:.3em;pointer-events:auto;position:relative}
+.tools{flex:none;display:flex;gap:.3em;pointer-events:auto;position:relative}
 .tools>button{width:3.3em;height:3.2em;min-width:46px;min-height:46px;border-width:.3em .3em .55em;border-image-width:.9em 1em 1em;display:grid;place-items:center}
 .tools>button .i{width:1.85em;height:1.85em;margin:0}
 .tools .mark::after{content:"";position:absolute;right:-.15em;top:-.15em;width:.8em;height:.8em;background:url(art/ui_nail.webp) center/contain}
@@ -175,9 +174,9 @@ body:not(.duo) #fvoice,body.duo #restart,body.duo #tune-open,body.duo #tune{disp
   #overlay.star .card,#overlay.tub .card{width:min(35em,100%)}
   #hud{flex-wrap:wrap}
   #stat{order:1;flex:1 1 0;justify-content:flex-start}.tools{order:2}.chips{order:3;flex:1 0 100%;grid-template-columns:repeat(4,minmax(0,1fr))}
-  .chip{grid-template-columns:1fr;justify-items:center;text-align:center;border-width:.25em .2em .3em}
+  .chip{container-type:inline-size;grid-template-columns:1fr;justify-items:center;text-align:center;border-width:.25em .2em .3em}.chip b{font-size:1.2em;font-size:min(1.35em,calc(97cqw/var(--n)));line-height:calc(var(--f)*1.5)}
   .chip .i{display:none}
-  #stat{gap:.1em .6em;font-size:1.05em}#n-oops,#n-time{min-width:0}.meter{width:3.5em}
+  #stat{gap:.1em .5em;font-size:1.05em}#n-star,#n-oops,#n-time{min-width:0}.meter{width:3.5em}
 }
 /* ---------- a low window, as on a small laptop ---------- */
 @media (max-height:700px) and (min-aspect-ratio:1/1){
@@ -196,7 +195,7 @@ body:not(.duo) #fvoice,body.duo #restart,body.duo #tune-open,body.duo #tune{disp
   #overlay.star .card,#overlay.tub .card{width:min(29em,56vw)}#overlay.star .sheet,#overlay.tub .sheet{grid-template-columns:1fr auto}
   .pair{margin:.1em auto}.pair .who{width:2.5em;height:2.5em}.pair b{font-size:1.1em;line-height:1.1}.pair~.small{display:none}
   .duel{gap:0 1em;margin:0 auto}.duel>b{font-size:1.12em}.duel div{line-height:1.12}.duel div canvas{width:2.7em}#overlay.star .big,#overlay.tub .big{font-size:min(1.9em,calc(16em/var(--n)))}
-  .chip .i,#scene text{display:none}
+  .chip .i,#scene text{display:none}.chip{grid-template-columns:1fr;justify-items:center;text-align:center;border-width:.2em .55em .3em}
   #overlay.title .card{display:grid;grid-template-columns:1.2fr 1fr;align-content:safe center;align-items:center;gap:.3em .6em;width:min(31em,60vw)}
   #overlay.title .logo{display:block;grid-column:1/-1;width:6.5em;margin:0 auto}.board.extra{grid-column:1/-1}.board>p:first-child:not(.small),.words small span{display:none}
   .words{gap:.3em .4em}.words .i{width:1.9em;height:1.9em}.words+.row{margin-top:.2em}
