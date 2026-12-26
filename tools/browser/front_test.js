@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, decodeURICom
   const b = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] }), url = `http://localhost:${srv.address().port}/`, errs = [];
   const open = async (viewport, more = {}, models = false) => {
     const pg = await (await b.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1, ...more })).newPage(); pg.on("pageerror", (e) => errs.push(String(e.stack || e).slice(0, 300))); pg.on("response", (r) => r.status() >= 400 && errs.push(`${r.status()} ${r.url()}`));
-    if (!models) await pg.route("**/*.onnx", (r) => r.abort());
+    if (!models) await pg.route("**/*.onnx*", (r) => r.abort());
     else await pg.addInitScript(() => { navigator.mediaDevices.getUserMedia = async () => { const ac = new AudioContext({ sampleRate: 48000 }), out = ac.createMediaStreamDestination(), n = ac.createBuffer(1, 96000, 48000), d = n.getChannelData(0), s = ac.createBufferSource(); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.0008; s.buffer = n; s.loop = true; s.connect(out); s.start(); return out.stream; }; });      // a microphone in a quiet room
     await pg.goto(url); await pg.waitForSelector("#w0"); await pg.waitForFunction(() => { const i = document.querySelector("#scene img"); return i.complete && i.naturalWidth > 1000; }); return pg;      // most of this needs no sound models
   };
