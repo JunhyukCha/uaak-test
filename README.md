@@ -1,6 +1,6 @@
 # 우아악벧 (가제) · 시험판
 
-이상한 소리로 조종하는 협동 바보 게임의 혼자 하기 시험판.
+이상한 소리로 조종하는 협동 바보 게임의 시험판. 혼자 하거나, 링크로 친구를 불러 둘이 해요.
 
 ## 스테이지 (2026-12-23)
 
@@ -35,6 +35,12 @@
 - 새 말만 3번 외치고(첫 판만 네 말 모두) 바로 스테이지로. 외치다 막히면 "다른 말 받기"
 - 말을 안 바꾸고 하고 싶으면 처음 화면의 "이 말 그대로 시작". 한 번 외친 소리는 브라우저에 저장돼서 다시 안 외쳐도 돼요
 - 점수(임시): 게임마다 별 하나 10점, 빨리 도착하면 최대 50점, 추락 한 번에 −5점(최대 −30점). 4판이 끝나면 합계와 판마다 바뀐 말을 보여 줌
+
+## 친구랑 둘이 (2026-12-26)
+
+- 처음 화면의 **친구랑 둘이**에서 방을 만들고 링크를 보내면 친구가 들어와요. 판마다 서로 새 말을 하나씩 지어 주고, 같은 게임 둘을 같이 하고, 두 사람 점수가 나란히 나와요
+- 서로 목소리가 들려요. 마이크 소리는 친구에게만 바로 가고, 녹음하거나 저장하지 않아요. 둘 다 이어폰이나 헤드셋을 껴야 친구 목소리에 내 캐릭터가 안 움직여요
+- 두 브라우저를 처음 소개해 주는 일은 [PeerJS](https://peerjs.com)의 공짜 서버가 해요(방 이름과 두 컴퓨터의 인터넷 주소만 지나감). 바로 이을 수 없는 인터넷에서는 암호로 감싼 소리와 게임이 PeerJS의 중계 서버를 거쳐 갈 수 있어요. `lib/peerjs.min.js`는 PeerJS 1.5.5 (MIT, `licenses/peerjs-MIT.txt`), 둘이 할 때만 받음
 
 아래는 소리 인식 설명.
 
@@ -88,7 +94,7 @@
 - "너무 비슷해요" 검사: 판정 모델이 그 따라하기를 다른 소리라고 확실히 볼 때만 다시 시킴
 - 시끄러운 방에서만 [RNNoise](https://github.com/xiph/rnnoise) (BSD-3, [@shiguredo/rnnoise-wasm](https://github.com/shiguredo/rnnoise-wasm) Apache-2.0) 소음 제거를 켬
 
-`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `ex_*.mp3`(예시 소리). 모델 파일은 `models.js`가 받아서 브라우저에 남김.
+`lib/` 안의 파일: `ort.wasm.min.js`, `ort-wasm-simd-threaded.*` (onnxruntime-web 1.22.0), `silero_vad_v5.onnx`, `preset.onnx`, `fingerprint.onnx`, `follow.json`, `zipa.int8.onnx`, `rnnoise.js`, `peerjs.min.js`(친구와 잇기), `ex_*.mp3`(예시 소리). 모델 파일은 `models.js`가 받아서 브라우저에 남김.
 
 ## 가져온 틀
 

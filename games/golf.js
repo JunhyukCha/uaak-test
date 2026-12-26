@@ -68,7 +68,7 @@
           for (const p of g.players) { if (p.in && p.sink > 0.5) continue; const s = (p.in ? 1 - p.sink * 2 : 1) * 0.62 * (1 + (p.z || 0) / 130); if (p.z) A.oval(p.x, p.y + 8, 14, 7, "rgba(30,27,46,.3)", 0);
             if (!moving(p) && !p.in) { const c = Math.cos(p.a), q = Math.sin(p.a); for (let k = 0; k < 5; k++) A.disc(p.x + c * (34 + k * 17), p.y + q * (34 + k * 17), 4.5 - k * 0.4, C.paper, 2); A.arrow(p.x + c * 132, p.y + q * 132, p.a, 0.9, C.team[p.i]); }
             A.blob(p, p.x, p.y - (p.z || 0) * 0.6, s, 0, t); }
-          const me = g.players[0]; A.count(`${n + 1}번 홀 · ${me.shots}타`, C.paper);
+          const me = g.me; A.count(`${n + 1}번 홀 · ${me.shots}타`, C.paper);
         },
       };
     },

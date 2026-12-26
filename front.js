@@ -34,7 +34,7 @@
   const hear = (loud) => { voice = loud; };                    // how loud the player is right now, 0 when silent
   // -> which drawing, how high it hops, how much it is pressed flat
   function face(f, t) {
-    const me = f.i === 0, what = now && (now.who < 0 || now.who === f.i) ? now.kind : mood, hop = (speed, high) => Math.abs(Math.sin(t * speed + f.i * 0.9)) * high;
+    const me = f.i === Front.me, what = now && (now.who < 0 || now.who === f.i) ? now.kind : mood, hop = (speed, high) => Math.abs(Math.sin(t * speed + f.i * 0.9)) * high;
     if (what === "shout") return ["shout", 5, -0.1 + Math.sin(t * 50) * 0.02];
     if (what === "yes") return [me ? "proud" : "cheer", hop(11, 14), 0];
     if (what === "cheer") return ["cheer", hop(8.5, 20), 0];
@@ -49,11 +49,11 @@
   function draw(cx, rect, unit, dt) {
     const calm = SOFT.matches, k = Math.min(unit, (rect.top - 4) / TALL); if (!Art.loaded || k < 0.4) return;
     if (now && (now.t += dt) > now.sec) now = null;
-    for (const f of [cast[1], cast[2], cast[3], cast[0]]) {      // the player's own in front: on a narrow card they stand close together
+    for (const f of [...cast.filter((q) => q.i !== Front.me), cast[Front.me]]) {      // the player's own in front: on a narrow card they stand close together
       f.t += dt; f.up = calm ? 1 : Math.min(1, f.up + dt * 3.4); const q = clamp(f.up * 1.6 - f.i * 0.2, 0, 1), rise = 1 - (1 - q) ** 3 * (1 - 1.9 * q), [pose, hop, flat] = face(f, calm ? f.i + 2 : f.t);       // one after the other they jump up a little too high and settle
       cx.save(); cx.translate(rect.left + rect.width * (0.5 + f.at), rect.top + (7 + (1 - rise) * TALL - (calm ? 0 : hop)) * k); cx.scale(k * (f.at < 0 ? 1 : -1) * (1 + flat * 0.7), k * (1 - flat)); Art.friend(cx, f.i, pose, 0, 0); cx.restore();
     }
   }
 
-  window.Front = { icon, LOGO, scene, say, fetchLater, get scene_on() { return on; }, set, enter, hit, hear, draw };
+  window.Front = { me: 0, icon, LOGO, scene, say, fetchLater, get scene_on() { return on; }, set, enter, hit, hear, draw };
 })();

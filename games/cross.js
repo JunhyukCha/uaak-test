@@ -29,7 +29,7 @@
             const k = p.hop / N.hop; p.y = g.mix(yOf(p.l), yOf(p.from), k) - Math.sin(k * Math.PI) * 26; p.low = 34;
           }
         },
-        focus: () => ({ x: W / 2, y: g.players[0].y - 90 }),
+        focus: () => ({ x: W / 2, y: g.me.y - 90 }),
         pilot(p, lag) {
           if (wait(p) || p.goalT) return {}; const s = stars.find((q) => !q.by && q.l >= p.l && q.l <= p.l + 3), clear = (l, t0, t1) => LANES[l] === "." || cars.every((c) => { if (c.l !== l) return true; for (let t = t0; t <= t1; t += 0.08) { const x = c.x + c.v * Math.max(0, t - Math.max(0, c.stop)); if (c.stop > t) continue; if (Math.abs(x - p.x) < N.car / 2 + 34) return false; } return true; });
           if (s && !p.hop && (LANES[p.l] === "." || s.l === p.l)) { const d = s.x - p.x - p.walk * g.mix(...N.walk, p.loud) * 0.12; if (Math.abs(d) > (p.walk ? 20 : 44)) return { steer: Math.sign(d), loud: 0.4 }; }

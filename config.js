@@ -31,7 +31,9 @@
     shout_time: { value: 0.8, min: 0.3, max: 3, step: 0.1, label: "외친 말이 떠 있는 시간 (초)" },
     shout_room: { value: 6, min: 1, max: 30, step: 1, label: "외친 말이 화면을 차지하는 한도 (%)" },             // all the words of all the players together
   };
-  const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });     // tune.gravity is CONFIG.gravity.value, always the newest
-  const api = { CONFIG, tune };
+  // written: the numbers as they stand in this file, before tune.js puts a player's own in their place. Two who play together both need these: api.plain = true (duo.js)
+  const written = Object.fromEntries(Object.keys(CONFIG).map((k) => [k, CONFIG[k].value]));
+  const tune = new Proxy({}, { get: (_, k) => (api.plain ? written[k] : CONFIG[k].value) });     // tune.gravity is CONFIG.gravity.value, always the newest
+  const api = { CONFIG, tune, written, plain: false };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Config = api;
 })(typeof window !== "undefined" ? window : globalThis);

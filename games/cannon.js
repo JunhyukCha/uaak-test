@@ -34,7 +34,7 @@
         },
         under(A, t) { const { C } = A; A.sky(C.sky, t); A.hills(GY); A.ground(); },
         over(A, t) {
-          const { C } = A, me = g.players[0];
+          const { C } = A, me = g.me;
           for (let i = -1; i < 3; i++) A.box(-30 + i * 44, 150 - (i === 1 ? 24 : 0), 30, 40, 3, C.stone, 4); A.box(-60, 180, 140, GY - 178, 4, C.stone, 4); for (let i = 0; i < 7; i++) A.box(-50 + (i % 2) * 34 + (i % 3) * 16, 200 + i * 32, 30, 14, 4, C.stone2, 0); A.box(6, GY - 92, 50, 92, 24, C.dirt2, 4);
           A.line([[30, 150], [30, 90]], C.ink, 5); A.poly([[30, 90], [72 + Math.sin(t * 5) * 4, 104], [30, 120]], C.tomato, 3);
           for (const [k, s] of [[0.15, "작게"], [0.5, "보통"], [0.9, "크게!"]]) { const x = me.x + range(k); A.oval(x, GY + 34, 34, 13, "#7fd6a0", 3); A.text(s, x, GY + 60, 18, C.paper, C.ink); }       // where a ball lands

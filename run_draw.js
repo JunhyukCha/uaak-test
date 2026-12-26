@@ -57,7 +57,7 @@
   const life = (p) => { let z = mem.life.get(p.i); if (!z) mem.life.set(p.i, (z = { ph: 0, tilt: 0, pop: 0, pose: "", blink: 0, next: 2, dizzy: 0, wet: 0, yell: 0, loud: 0, leap: false, y: p.y, dead: 0, step: 0, way: 0 })); return z; };
 
   function camera(stage, view, cam, dt) {
-    const x = stage.players[0].x - view.w * 0.36; cam.x = cam.x === null ? x : cam.x + (x - cam.x) * Math.min(1, dt * 5);
+    const x = stage.players[stage.me || 0].x - view.w * 0.36; cam.x = cam.x === null ? x : cam.x + (x - cam.x) * Math.min(1, dt * 5);
     mem.shake = Math.max(0, (mem.shake || 0) - dt * 4); cam.y = GY + UNDER + Math.max(0, view.h - FRAME.h) * 0.3 - view.h + Math.sin(mem.shake * 30) * mem.shake * 7;
   }
 
