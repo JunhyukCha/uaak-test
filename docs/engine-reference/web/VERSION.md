@@ -10,7 +10,7 @@
 | **Rendering** | Canvas 2D (`game.js`) |
 | **Audio** | Web Audio. 효과음은 코드로 만듦 |
 | **Libraries** | onnxruntime-web 1.22.0, RNNoise(`@shiguredo/rnnoise-wasm`). 파일이 `lib/`에 들어 있음 |
-| **Models** | Silero VAD v5, ZIPA small CTC, 우리가 학습한 `fingerprint.onnx`·`preset.onnx`·`follow.json` |
+| **Models** | Silero VAD v5, ZIPA small CTC, 우리가 학습한 `fingerprint.onnx`·`follow.json`·`letters.json` |
 | **Tests** | Node로 도는 `tools/test/`, Playwright로 도는 `tools/browser/` |
 | **Written** | 2026-12-22 |
 
