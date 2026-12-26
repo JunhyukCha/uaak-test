@@ -197,10 +197,10 @@
     if (!made.mirror || made.mirror[0].width !== W || made.wavy[0].height !== Hh) { made.mirror = sheet(W, high * q2); made.wavy = sheet(W, Hh); }
     const [m, p] = made.mirror, [w, o] = made.wavy, left = cam.x - PADX;
     p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = "source-over"; p.clearRect(0, 0, W, m.height); p.setTransform(q2, 0, 0, -q2, -left * q2, SEA * q2); scene(p, stage, view, cam, kit, t, true);
-    p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = "source-atop"; p.fillStyle = "rgba(74,112,240,.40)"; p.fillRect(0, 0, W, m.height);
+    p.setTransform(1, 0, 0, 1, 0, 0); p.globalCompositeOperation = "source-atop"; p.fillStyle = "rgba(86,172,222,.62)"; p.fillRect(0, 0, W, m.height);
     o.globalCompositeOperation = "source-over"; o.clearRect(0, 0, W, Hh);
     for (let r = 0; r < Hh; r++) { const d = r / q2, off = wave * (Math.sin(t * 2 + d * 0.21) * (1.2 + d * 0.05) + Math.sin(t * 3.1 + d * 0.57) * (0.9 + d * 0.022)) * q2, sy = Math.min(m.height - 1, Math.floor(r / DEEP)); o.drawImage(m, 0, sy, W, 1, Math.round(off), r, W, 1); }
-    const fade = o.createLinearGradient(0, 0, 0, high * DEEP * q2); fade.addColorStop(0, "rgba(0,0,0,.82)"); fade.addColorStop(0.45, "rgba(0,0,0,.6)"); fade.addColorStop(1, "rgba(0,0,0,.12)"); o.globalCompositeOperation = "destination-in"; o.fillStyle = fade; o.fillRect(0, 0, W, Hh);
+    const fade = o.createLinearGradient(0, 0, 0, high * DEEP * q2); fade.addColorStop(0, "rgba(0,0,0,.62)"); fade.addColorStop(0.45, "rgba(0,0,0,.4)"); fade.addColorStop(1, "rgba(0,0,0,.05)"); o.globalCompositeOperation = "destination-in"; o.fillStyle = fade; o.fillRect(0, 0, W, Hh);
     cx.drawImage(w, left, SEA, W / q2, Hh / q2);
   }
   function badges(cx, stage, view, cam) {     // more than one player: their heads and stars in the corner

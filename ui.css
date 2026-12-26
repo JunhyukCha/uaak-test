@@ -80,7 +80,7 @@ button{cursor:pointer}
 
 /* ---------- the big picture behind the first screen and behind the last points ---------- */
 #scene{position:fixed;inset:0;overflow:hidden;--h:100vh;--at:.24;--up:.56;background:var(--sea)}      /* --h: how high the picture is at least; --at, --up: which part stays in sight on a narrow or a flat screen (0 = its left, its upper edge) */
-#scene.star{--up:.12;background:#8f7cc4}#scene.tub{--up:.1;background:#1c2c6e}
+#scene.star{--up:.12;background:#a97fd9}#scene.tub{--up:.1;background:#2a4087}
 #scene .frame{position:absolute;top:calc((var(--h) - max(var(--h),56.25vw))*var(--up));height:max(var(--h),56.25vw);width:max(100vw,calc(var(--h)*16/9));left:calc((100vw - max(100vw,var(--h)*16/9))*var(--at));animation:boom 2.6s infinite}
 #scene img,#scene svg{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
 #scene text{font-family:var(--ui);text-anchor:middle;dominant-baseline:central;stroke:var(--ink);stroke-width:14;paint-order:stroke;stroke-linejoin:round;animation:yell 10.4s infinite}

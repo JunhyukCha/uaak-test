@@ -14,7 +14,7 @@
 
   // ---------- the big pictures ----------
   // where the word of each action flies, in the picture's own 1600 x 900: x, y, size, turn. Its colour says which friend shouts it
-  const FLY = { title: [[742, 756, 92, 5], [596, 176, 84, -15], [868, 606, 92, -6], [856, 306, 104, -15]] };
+  const FLY = { title: [[760, 372, 96, -10], [726, 756, 92, 5], [884, 606, 92, -6], [588, 186, 104, -12]] };
   let on = "";
   function scene(name) {
     if (name === on) return; el.className = on = name; el.hidden = !on;

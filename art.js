@@ -1,4 +1,4 @@
-// The pictures that every game shares: the four friends with all their faces and colours, stars, dust, splashes. Made with ElevenLabs (README.md); the standard is design/art.md.
+// The pictures that every game shares: the four friends with all their faces and colours, stars, dust, splashes. Made with ElevenLabs and finished by us (README.md); the standard is design/art.md.
 // This file loads the pictures, keeps them at the size they are shown, puts a drawing on its place and moves it. It knows no game: run_draw.js, ride_draw.js and mini_draw.js say what is where.
 // Sizes are stage units, cx is a pen that already works in them. art/frames.js says where each drawing lies in its picture.
 (() => {
@@ -17,6 +17,11 @@
     (e) => { if (!tries) throw e; return new Promise((ok) => setTimeout(ok, 800)).then(() => fetch1(n, tries - 1)); });      // a bad connection: once more
   const load = (names) => Promise.all(names.map((n) => fetch1(n))), has = (n) => !!img[n];
   let loaded = false; const ready = load([...CAST.map((n) => "char_" + n), "things"]).then(() => { loaded = true; });
+  // the friends are inked three times and the three take turns: the line lives a little, as in a cartoon drawn by hand. The other two inks come later than everything else.
+  // Phones do without them (their memory is small), and who asked for less movement sees one ink
+  const SOFT = matchMedia("(prefers-reduced-motion:reduce)"), TURN = 130; let inks = 1;        // TURN: milliseconds one ink is shown
+  if (!SOFT.matches && !matchMedia("(pointer:coarse)").matches) ready.then(() => load(CAST.flatMap((n) => [1, 2].map((v) => `char_${n}_${v}`)))).then(() => { inks = 3; }, () => {});
+  const inked = (i) => (SOFT.matches ? 0 : (Math.floor(performance.now() / TURN) + i) % inks);
   let scale = 0, made = {}, other = { scale: 0, made: {} };                   // the pictures at the size they are shown: made once, thrown away when the size of the screen changes. The size before this one is kept too: small pictures of games are made while the big one goes on
   function size(s) { if (s === scale) return false; const was = { scale, made }; made = other.scale === s ? other.made : {}; scale = s; other = was; return true; }
   const fine = (name) => F.fine[name] || PX;           // picture pixels in one stage unit
@@ -34,13 +39,10 @@
     if (!made[key]) { const { c, k: q } = fit("things"), [o, p] = sheet(f[2] * q, f[3] * q), part = () => p.drawImage(c, f[0] * q, f[1] * q, f[2] * q, f[3] * q, 0, 0, o.width, o.height); part(); p.globalCompositeOperation = "multiply"; p.fillStyle = color; p.fillRect(0, 0, o.width, o.height); p.globalCompositeOperation = "destination-in"; part(); made[key] = o; }
     cx.drawImage(made[key], x - (f[4] / PX) * k, y - (f[5] / PX) * k, (f[2] / PX) * k, (f[3] / PX) * k);
   }
-  function star(cx, x, y, a = 0, k = 1) {
-    const g = cx.createRadialGradient(x, y, 8 * k, x, y, 38 * k); g.addColorStop(0, "rgba(255,250,190,.75)"); g.addColorStop(1, "rgba(255,250,190,0)");
-    cx.fillStyle = g; cx.beginPath(); cx.arc(x, y, 38 * k, 0, TAU); cx.fill(); turned(cx, "star", x, y, a, k);
-  }
+  const star = (cx, x, y, a = 0, k = 1) => turned(cx, "star", x, y, a, k);
 
   // ---------- the four friends ----------
-  const friend = (cx, i, pose, x, y, w, h) => put(cx, "char_" + who(i), F["char_" + who(i)][pose], x, y, w, h);        // (x, y): between the feet
+  function friend(cx, i, pose, x, y, w, h) { const n = "char_" + who(i), v = inked(i); put(cx, v ? `${n}_${v}` : n, F[n][pose], x, y, w, h); }        // (x, y): between the feet
   // which drawing fits what the rules say about a player (mouth, squash, ...). 달리기 has more to tell and chooses for itself.
   function poseOf(p, t) {
     if (p.mouth === "wave") return "odd";
