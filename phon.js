@@ -49,6 +49,16 @@
     };
     return (x16) => (queue = queue.then(() => once(x16), () => once(x16)));
   }
+  // the same in a thread of its own (phon_worker.js); .apart says so. The bytes are handed over, not copied
+  async function loadPhonApart(url, bytes) {
+    const w = new Worker(url), wait = new Map(); let n = 0;
+    const ask = (m, give) => new Promise((ok, no) => { wait.set(++n, { ok, no }); w.postMessage({ ...m, id: n }, give); });
+    w.onmessage = ({ data }) => { const p = wait.get(data.id); wait.delete(data.id); if (p) data.error ? p.no(new Error(data.error)) : p.ok(data.L); };
+    w.onerror = (e) => { for (const p of wait.values()) p.no(new Error(e.message || "worker")); wait.clear(); };
+    try { await ask({ model: bytes }, [bytes.buffer]); } catch (e) { w.terminate(); throw e; }
+    const run = async (x16) => { const L = await ask({ x: x16 }), V = TOK.length, out = []; for (let i = 0; i < L.length; i += V) out.push(L.subarray(i, i + V)); return out; };
+    run.apart = true; return run;
+  }
   // ---------- written sound -> phones ----------
   // loose classes: a written sound allows its close neighbours (voicing, aspiration, nearby vowels)
   const CLS = { p: "pb", b: "bp", t: "tdʔ", d: "dt", k: "kgʔ", g: "gk", a: "aɐɑʌ", e: "eɛə", "ɛ": "ɛeæ", i: "iɪ", u: "uʊɯ", o: "oɔ", "ʌ": "ʌəɐa", "ɯ": "ɯuɨ",
@@ -184,6 +194,6 @@
     const h = toHangul(ipa); if (!h) return "";
     return hangulKey(h) === hangulKey(toHangul(toIPA(word).ipa)) ? word.replace(/~/g, "") + (h.endsWith("~") ? "~" : "") : h;
   }
-  const api = { fbank, to16k, loadPhon, toIPA, units, score, judge, heard, toHangul, hangulKey, heardAs, TOK };
+  const api = { fbank, to16k, loadPhon, loadPhonApart, toIPA, units, score, judge, heard, toHangul, hangulKey, heardAs, TOK };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Phon = api;
 })(typeof window !== "undefined" ? window : globalThis);

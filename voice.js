@@ -3,6 +3,9 @@
 //  - band energy pins WHEN it started (10 ms steps)
 //  - the first 130/200/280 ms are compared with the player's own calibration takes (MFCC with the room
 //    sound taken away, start-tolerant DTW); a clear match is decided early, an unclear one waits a little
+//  - what is still not clear at 280 ms the letter check (phon.js, any language) hears too: which phones it finds
+//    is compared with which it found in the takes
+//  - then every short word is decided, for a late jump helps nobody. Only a held word still unclear gets one more look, at 400 ms
 //  - one command per voice: the voice must end before the next one counts
 // Runs in the browser (window.Voice) and in Node (module.exports) for the tests.
 (function (root) {
@@ -10,10 +13,11 @@
   const SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 26, NCEP = 12, CHUNK = 512, CTX = 64, EMB_T = 34;
   const P = {
     gate: 0.3, off: 0.25, hang: 3, rise: 6, drop: 20, earlyDb: 14, keepDb: 8, holdDrop: 12, loudMax: 60, heldMax: 190, longDur: 0.35, resetBelow: 0.15, resetAfter: 10, splitAfter: 20, dipDb: 12, reDb: 8, reNear: 10, aWide: 3.0, rWide: 0.8, rule: "own", bSure: 0.35, bOk: 0.75, bRatio: 0.8, pre: 10,
-    stages: [130, 200, 280], pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
-    tmplFrames: 45, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0, tOk: -1.3, tSure: -0.5, tHint: -2.0, tGap: 0.3, tSureGap: 1.0,
+    stages: [130, 200, 280, 400], final: 280, pOk: 0.2, pSure: 0.5, pGap: 0.05, pHint: 0.12, gateLow: 0.1, riseTrig: 15, novL: 6, novMin: 12, novThr: 8, novDrop: 99, reDrop: 99, novMinShort: 8, sameShortGap: 35, cutShift: 5, pOkCut: 0.35, cutMinLoud: 10, splitAfterShort: 10, splitGap: 15, metric: "both", wDtw: 0.35, a: 1.45, ratio: 0.75, aSure: 1.1, rSure: 0.65, kaddN: 0.5, kaddE: 0.02, traceAll: false,
+    tmplFrames: 60, keepFrames: 600, adapt: false, adaptMax: 3, fOk: 0.3, fSure: 0.7, fHint: 0.15, fOkCut: 0.45, fCutFloor: 0.12, fCutRatio: 3, fMemo: 1, fuse: 0, tOk: -1.3, tSure: -0.5, tHint: -2.0, tGap: 0.3, tSureGap: 1.0,
     lean: 1.5, leanUp: 1.5, leanDown: 0.8, leanOff: 0.4, leanAny: 0.15, leanFloor: 0.12,      // how much the word that fits the moment is favoured (createFollowBank, leans); lean 0 turns it off
     learn: 1, learnMax: 5, learnP: 0.3, learnOdd: 0.8, learnGap: 0.3,      // which sounds of the game are kept as further takes (createFollowBank, worth); learn 0 turns it off
+    letters: 1, zClear: 0.4, zGap: 0.1, zWait: 200, zSlow: 120,      // the letter check: 0 turns it off; asked at 0.28 s only when the sound judge is less clear than this (it takes 0.05 s); ms to wait for its answer at most; slower than this on average (an old phone) and it is left out, tried again now and then
   };
 
   // ---------- fixed tables ----------
@@ -211,7 +215,7 @@
   // ---------- follow-along: the player says each sound 3 times, a shared judge decides ----------
   // The judge (gradient-boosted trees, trained once on other people) answers "is this the same sound as these takes?"
   // from distances between the new sound and the takes. It knows nothing about the sounds themselves, so any new sound
-  // works after 3 takes. The takes are fixed when the follow-along ends: nothing is learned during play. Only the bar moves a little toward the word that fits the moment (leans).
+  // works after 3 takes. While playing, the bar moves a little toward the word that fits the moment (leans), and clear sounds become further takes (worth, learn).
   function cosDtw(a, b) {
     const m = a.length, n = b.length; if (!m || !n) return 1;
     const na = a.map((v) => Math.hypot(...v) + 1e-9), nb = b.map((v) => Math.hypot(...v) + 1e-9);
@@ -228,6 +232,35 @@
       const t = prev; prev = cur; cur = t;
     }
     return prev[n - 1] / (m + n);
+  }
+  // ---------- which phones the letter check heard ----------
+  // L: its log odds per ~20 ms for every phone of any language (phon.js); m: lib/letters.json. -> [mean, step, step, ...], each m.dim numbers of length 1
+  const LETTER_PRE = 2400, letterLen = (D) => LETTER_PRE + nfOf(D) * HOP + WIN - HOP, letterStages = () => P.stages.filter((D) => D >= P.final);      // samples it listens to: from 0.15 s before the sound to the end of the look
+  function lettersOf(L, m) {
+    const V = m.mu.length, K = m.dim, out = [new Float32Array(K)], v = new Float64Array(V);
+    for (let t = m.from; t < L.length; t++) {
+      let mean = 0; for (let i = 0; i < V; i++) mean += v[i] = Math.log(Math.exp(L[t][i]) + 1e-7);
+      mean /= V;
+      const y = new Float32Array(K); let n = 0;
+      for (let k = 0; k < K; k++) { let s = 0; const w = k * V; for (let i = 0; i < V; i++) s += m.W[w + i] * (v[i] - mean - m.mu[i]); y[k] = s; out[0][k] += s; n += s * s; }
+      n = Math.sqrt(n) + 1e-6; for (let k = 0; k < K; k++) y[k] /= n;
+      out.push(y);
+    }
+    let n = 0; for (const x of out[0]) n += x * x; n = Math.sqrt(n) + 1e-6; for (let k = 0; k < K; k++) out[0][k] /= n;
+    return out;
+  }
+  const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+  function lettersDtw(a, b) {         // how far two of them are from each other, step by step (0 = the same phones)
+    const m = b.length; let D = new Float64Array(m).fill(Infinity), L = new Float64Array(m); D[0] = 0;      // index 0 is the mean, not a step: it serves as the edge
+    for (let i = 1; i < a.length; i++) {
+      const E = new Float64Array(m), M = new Float64Array(m); E[0] = Infinity;
+      for (let j = 1; j < m; j++) {
+        let d = D[j - 1], l = L[j - 1]; if (D[j] < d) { d = D[j]; l = L[j]; } if (E[j - 1] < d) { d = E[j - 1]; l = M[j - 1]; }
+        E[j] = d + 1 - dot(a[i], b[j]); M[j] = l + 1;
+      }
+      D = E; L = M;
+    }
+    return D[m - 1] / L[m - 1];
   }
   function gbm(model, x) {            // sklearn HistGradientBoosting (binary) exported as arrays
     let r = model.base;
@@ -251,8 +284,12 @@
       return any;
     }
     const api = {
-      bank, preset: true, follow: true, model, dump: null, textFn: null, fits: null, playing: () => true, get wantAudio() { return P.fuse === 5 && !!api.textFn; },
-      add(label, tmpl, peak, learned, embs, dur, meta) { (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud: meta && meta.loud || null, learned: !!learned }); },
+      bank, preset: true, follow: true, model, letters: null, dump: null, textFn: null, fits: null, playing: () => true, get wantAudio() { return P.fuse === 5 && !!api.textFn; },
+      add(label, tmpl, peak, learned, embs, dur, meta) {
+        const loud = meta && meta.loud || null; P.stages.forEach((D, i) => { for (const o of [embs, loud]) if (o && i && o[D] === undefined) o[D] = o[P.stages[i - 1]]; });      // takes saved before there was a look at 400 ms
+        (bank[label] = bank[label] || []).push({ t: tmpl, e: embs || null, z: meta && meta.z || null, peak, dur: dur == null ? null : dur, maxP: meta && meta.maxP != null ? meta.maxP : 0.9, loud, learned: !!learned });
+      },
+      get wantLetters() { return !!(P.letters && api.letters); },
       // Learning while playing: a sound that was taken for a word becomes one more take of it, next to the follow-along ones, which always stay. The last few are kept.
       // An unclear sound (learnP) only when the word fits the moment, otherwise a clear one (learnOdd); always well ahead of the other words. About one in twelve is wrong all the same, and the judge was trained with that.
       worth: (r) => !!P.learn && api.playing() && r.raw >= (r.fit >= 0.5 ? P.learnP : P.learnOdd) && r.p - (1 - r.d2) >= P.learnGap,
@@ -320,6 +357,19 @@
             (m.peak == null ? -20 : m.peak) - peakMean, m.maxP, D, m.split, s.dur, m.loudN / nf, more(l), o.length ? o.reduce((a, x) => a + more(x), 0) / o.length : 0] };
         });
       },
+      // one row per sound: are the phones of the new sound those of this one's takes?  null when a word has no take with letters
+      letterFeatures(z, D) {
+        const ls = Object.keys(bank), per = {};
+        for (const l of ls) {
+          const tk = bank[l].filter((x) => x.z && x.z[D]).map((x) => x.z[D]); if (!tk.length) return null;
+          const c = tk.map((x) => dot(z[0], x[0])), d = tk.map((x) => lettersDtw(z, x)), avg = (v) => v.reduce((a, b) => a + b) / v.length;
+          per[l] = { c: Math.max(...c), cm: avg(c), d: Math.min(...d), dm: avg(d) };
+        }
+        return ls.map((l) => {
+          const p = per[l], o = ls.filter((x) => x !== l), cO = o.length ? Math.max(...o.map((x) => per[x].c)) : 0, dO = o.length ? Math.min(...o.map((x) => per[x].d)) : 1;
+          return [p.c, p.cm, p.d, p.dm, cO, p.c - cO, dO, p.d - dO];
+        });
+      },
       selfScores() {
         const out = {};
         for (const D of P.stages) {
@@ -338,8 +388,9 @@
         const rows = api.features(q, D); if (!rows) return null;
         // spelled words (fuse 5): the phone recognizer's score for each word joins the follow-along judge
         let tsc = null; if (P.fuse === 5 && api.textFn && q.audio && q.audio.length >= 1600) tsc = await api.textFn(q.audio);
-        if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r) => ({ l: r.l, x: r.x })) });
-        let ps = rows.map((r) => ({ l: r.l, p: api.model ? gbm(api.model, r.x) : 0 }));
+        const more = q.z && api.letters ? api.letterFeatures(q.z, D) : null;      // with letters another judge decides, taught with both
+        if (api.dump) api.dump({ D, t: q.m && q.m.t, split: q.m ? q.m.split : 0, rows: rows.map((r, i) => ({ l: r.l, x: more ? r.x.concat(more[i]) : r.x })) });
+        let ps = rows.map((r, i) => ({ l: r.l, p: more && api.letters.trees ? gbm(api.letters, r.x.concat(more[i])) : api.model ? gbm(api.model, r.x) : 0 }));
         if (tsc) ps = ps.map((x) => (tsc[x.l] === undefined ? x : { l: x.l, p: (x.p + Math.exp(tsc[x.l])) / 2 }));
         else if (P.fuse && q.e2 && presetNames) ps = ps.map((x) => {
           const i = presetNames.indexOf(x.l); if (i < 0) return x;
@@ -347,9 +398,9 @@
           return { l: x.l, p: P.fuse === 1 ? (x.p + pp) / 2 : P.fuse === 2 ? 1 - (1 - x.p) * (1 - pp) : P.fuse === 3 ? Math.sqrt(x.p * pp) : Math.max(x.p, pp) };
         });
         const afterHeld = q.m && q.m.prev && api.isLong(q.m.prev);   // a part cut off right after a held 우~/이~
-        if (P.fMemo && afterHeld) {
+        if (P.fMemo && afterHeld && !more) {        // (the letters judge such a part better alone than together with the earlier looks)
           const key = q.m.t.toFixed(2), seen = memo.get(key) || {};
-          ps = ps.map((x) => ({ l: x.l, p: Math.max(x.p, seen[x.l] || 0) })); ps.forEach((x) => (seen[x.l] = x.p));
+          ps = ps.map((x) => ({ l: x.l, p: Math.max(x.p, seen[x.l] || 0) })); if (!q.first) ps.forEach((x) => (seen[x.l] = x.p));
           memo.set(key, seen); if (memo.size > 30) memo.delete(memo.keys().next().value);
         }
         for (const x of ps) x.raw = x.p;
@@ -359,10 +410,10 @@
         const p1 = ps[0].p, p2 = ps.length > 1 ? ps[1].p : 0;
         // after a held sound, that sound itself is no rival (if it wins, the held sound simply goes on)
         const prev = q.m && q.m.prev, rival = ps.filter((x, i) => i > 0 && x.l !== prev), p2c = rival.length ? rival[0].p : 0;
+        const cutOk = prev && api.isLong(prev) ? p1 >= P.fCutFloor && p1 >= P.fCutRatio * p2c : p1 >= P.fOk && p1 - p2 >= P.pGap && p1 >= api.cutNeed(prev);
         return { l: ps[0].l, d1: 1 - p1, d2: 1 - p2, lim: 1 - P.fOk, inter: 0, p: p1, none: 0,
           sure: p1 >= P.fSure && p1 - p2 >= 0.3, ok: p1 >= P.fOk && p1 - p2 >= P.pGap, hint: heard >= P.fHint, lean: ps[0].add || 0, raw: ps[0].raw, fit: ps[0].fit || 0,
-          // a new sound straight after another (우~벧): it only has to stand out clearly from the other sounds
-          cutOk: prev && api.isLong(prev) ? p1 >= P.fCutFloor && p1 >= P.fCutRatio * p2c : p1 >= P.fOk && p1 - p2 >= P.pGap && p1 >= api.cutNeed(prev) };
+          clear: p1 >= P.zClear && p1 - p2 >= P.zGap && (!prev || cutOk), cutOk };      // cutOk: a new sound straight after another (우~벧) only has to stand out clearly from the other sounds
       },
     };
     return api;
@@ -399,7 +450,7 @@
   // ---------- microphone stream -> events ----------
   // vad: async (Float32Array(576), state) => [prob, state]
   function createEngine(opts) {
-    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, embedRun = opts.embed || null, embedRun2 = opts.embed2 || null, bank = opts.bank || createBank();
+    const rate = opts.sampleRate, emit = opts.onEvent || (() => {}), vadRun = opts.vad, embedRun = opts.embed || null, embedRun2 = opts.embed2 || null, lettersRun = opts.letters || null, bank = opts.bank || createBank();
     // resampling to 16 kHz: low-pass, then read at fractional positions
     const step = rate / SR, taps = [];
     if (rate !== SR) {
@@ -493,6 +544,18 @@
       for (let i = 0; i < L * NMEL; i++) x[i] = (x[i] - mean) / 3;
       return [x, m];
     }
+    // the letter check. Never waits long: without an answer in time the sound judge decides alone
+    let lettersMs = 0;
+    async function letters(s, D, take) {      // take: "asked" in the follow-along, "learned" while playing
+      const had = (s.z = s.z || {}); if (had[D] || !lettersRun || !bank.wantLetters) return had[D] || null;
+      if (take !== "asked" && lettersMs > P.zSlow) { if (!take) lettersMs *= 0.97; return null; }
+      const x = new Float32Array(letterLen(D)), a = s.k0 * HOP - LETTER_PRE, t0 = Date.now();
+      for (let i = Math.max(0, -a, n16 - BUF - a); i < x.length && a + i < n16; i++) x[i] = x16[(a + i) % BUF];
+      const run = lettersRun(x).then((z) => (had[D] = z)).catch((e) => { emit({ type: "error", error: e }); return null; });
+      const z = take ? await run : await Promise.race([run, new Promise((ok) => setTimeout(ok, P.zWait, null))]);
+      if (!take) { s.zMs = Date.now() - t0; lettersMs += 0.3 * (s.zMs - lettersMs); }
+      return z;
+    }
     async function features(s, D) {
       const c = query(s, D);
       let e = null;
@@ -501,7 +564,7 @@
       const nf = nfOf(D); let loudN = 0; for (let j = s.k0; j < Math.min(nextFrame, s.k0 + nf); j++) if (rise(j, s.noise) > P.keepDb) loudN++;
       let audio = null;
       if (bank.wantAudio) { const a = Math.max(n16 - BUF + 1, s.k0 * HOP - Math.round(0.1 * SR), 0), b = Math.min(n16, (s.k0 + nf) * HOP + WIN); audio = new Float32Array(Math.max(0, b - a)); for (let i = 0; i < audio.length; i++) audio[i] = x16[(a + i) % BUF]; }
-      return { c, e, e2, audio, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
+      return { c, e, e2, z: null, audio, m: { pre: s.k0 - Math.max(k0Base, s.k0 - P.pre), peak: s.peak, maxP: s.maxP || 0, split: s.prev ? 1 : 0, loudN, nf, t: s.k0 / 100, prev: s.prev ? s.prev.label : null } };
     }
     function onFrame(k, db) {
       const s = seg;
@@ -555,6 +618,7 @@
     }
     function split(k, byShape, exact) {
       const s = seg, end = (k - 1) / 100;
+      s.cutOff = true;                      // what comes now is another sound: nothing more to hear of this one
       if (bank.preset) {                    // the earlier sound's end waits until we know what the new part is
         s.ended = true;
         const finish = () => emit({ type: "end", t: end, dur: end - s.k0 / 100, trace: s.trace, k0: s.k0, fired: s.fired });
@@ -578,14 +642,25 @@
     function tryDecide(s, force) {
       if (!s || s.pending || (s.decided !== undefined && !P.traceAll) || s.stage >= P.stages.length) return;
       const D = P.stages[s.stage], nf = nfOf(D);
-      if (nextFrame < s.k0 + nf && !force && !s.ended) return;
+      if (nextFrame < s.k0 + nf) {
+        if (!force && !s.ended) return;
+        if (D >= P.final && !s.cutOff) {      // the last looks hear all of their 0.28 s and 0.4 s, also when the sound is over before that
+          if (s.waits !== D) { s.waits = D; waiters.push({ need: s.k0 + nf, run: () => tryDecide(s, true) }); }
+          return;
+        }
+      }
       s.pending = true;
       const p = features(s, D).then(async (q) => {
-        const r = await bank.judge(q, D);
+        // the letters are heard at the last looks. At 0.28 s a word the sound judge is clear about does not wait for them
+        const ask = D >= P.final && !s.cutOff; q.first = ask && D === P.final && !bank.dump;
+        if (ask && !q.first) q.z = await letters(s, D);
+        let r = await bank.judge(q, D);
+        if (q.first && r && !r.clear) { q.first = false; q.z = await letters(s, D); r = await bank.judge(q, D); }
         s.pending = false;
         // preset mode: a short 팍/벧 must also sound like a voice to the voice detector (knocks, claps, cans do not)
         if (r && bank.preset && !bank.isLong(r.l) && (s.maxP || 0) < P.gate) { r.ok = false; r.sure = false; r.hint = false; }
-        const last = force || s.ended || s.stage === P.stages.length - 1;
+        if (r && D > P.final && !bank.isLong(r.l)) { r.ok = r.sure = r.cutOk = false; }      // too late for a short word
+        const last = s.cutOff || s.stage === P.stages.length - 1 || (D >= P.final && (s.prev || (r && r.ok)));      // a sound that is over goes through the looks that are left all the same
         if (r) s.trace.push({ D, l: r.l, d1: r.d1, d2: r.d2, lim: r.lim, inter: r.inter });
         if (s.decided === undefined && r && (r.sure || last) && s.prev) {
           const pv = s.prev;
@@ -602,14 +677,14 @@
           } else {
             if (!pv.done) { pv.done = true; pv.finish(); }
             s.decided = v; s.sure = r.sure;
-            if (v !== "-") { bank.notePeak(s.peak); emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: v, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), split: true, lean: r.lean }); }
+            if (v !== "-") { bank.notePeak(s.peak); emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012) + (q.z ? s.zMs / 1000 : 0), label: v, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), split: true, lean: r.lean, letters: q.z ? s.zMs : undefined }); }
           }
         } else if (s.decided === undefined && r && (r.sure || last)) {
           s.decided = r.ok || r.sure ? r.l : "?"; s.sure = r.sure;
           if (bank.preset && s.decided !== "?") bank.notePeak(s.peak);
           if (bank.preset && s.decided === "?" && !r.hint) s.decided = "-";   // clearly not one of the four: stay quiet
           if (bank.worth && s.decided !== "-" && s.decided !== "?" && bank.worth(r)) learnFrom(s, r);
-          if (s.decided !== "-") emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), lean: r.lean });
+          if (s.decided !== "-") emit({ type: "sound", t: s.k0 / 100, at: Math.max(s.fired, (s.k0 + nf) / 100 + 0.012) + (q.z ? s.zMs / 1000 : 0), label: s.decided, guess: r.l, d: r.d1, second: r.d2, sure: r.sure, stage: s.stage, loud: loudOf(s.peak), lean: r.lean, letters: q.z ? s.zMs : undefined });
         }
         s.stage++;
         if (s.decided === undefined && s.stage >= P.stages.length && s.prev && !s.prev.done) { s.prev.done = true; s.prev.finish(); }
@@ -679,10 +754,10 @@
     function learnFrom(s, r) {            // keep this sound as one more take, once enough of it is in and only if nothing else began meanwhile
       const need = s.k0 + P.tmplFrames, run = () => {
         if (seg !== s && !(s.ended && !seg && lastSeg === s)) return;
-        takeOf(s, need / 100).then((t) => { bank.learn(s.decided, t, r); emit({ type: "learn", t: t.t0, label: s.decided, p: r.raw, fit: r.fit }); }); };
+        takeOf(s, need / 100, true).then((t) => { bank.learn(s.decided, t, r); emit({ type: "learn", t: t.t0, label: s.decided, p: r.raw, fit: r.fit }); }); };
       if (nextFrame >= need) run(); else waiters.push({ need, run });
     }
-    async function takeOf(s, end) {       // a sound as the bank keeps it: its first frames, fingerprints, loudness
+    async function takeOf(s, end, learned) {       // a sound as the bank keeps it: its first frames, fingerprints, loudness
       const tm = [], last = Math.min(nextFrame, s.k0 + P.tmplFrames);
       for (let k = s.k0; k < last; k++) tm.push(frame(k));
       let peak = -99; for (let k = s.k0; k < Math.min(nextFrame, Math.ceil(end * 100)); k++) peak = Math.max(peak, frameDb(k));
@@ -690,8 +765,9 @@
       let embs = null;
       let e2 = null;
       if (embedRun) { embs = {}; if (embedRun2) e2 = {}; for (const D of P.stages) { const [x, m] = embInput(s, D); embs[D] = await embedRun(x, m); if (embedRun2) e2[D] = await embedRun2(x, m); } }
+      const z = {}; for (const D of letterStages()) { const v = await letters(s, D, learned ? "learned" : "asked"); if (v) z[D] = v; }
       const loud = {}; for (const D of P.stages) { let n = 0; for (let k = s.k0; k < Math.min(nextFrame, s.k0 + nfOf(D)); k++) if (rise(k, s.noise) > P.keepDb) n++; loud[D] = n; }
-      return { tmpl: cep(tm, s.noise), embs, e2, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
+      return { tmpl: cep(tm, s.noise), embs, e2, z, t0: s.k0 / 100, t1: end, dur: end - s.k0 / 100, peak, floor: 10 * Math.log10(nf), maxP: s.maxP || 0, loud };
     }
     let queue = Promise.resolve();
     async function runVad() {
@@ -743,6 +819,6 @@
     };
   }
 
-  const api = { createEngine, createBank, createPresetBank, createFollowBank, createTextBank, loadVad, loadEmbed, P, nfOf, gbm };
+  const api = { createEngine, createBank, createPresetBank, createFollowBank, createTextBank, loadVad, loadEmbed, lettersOf, letterLen, letterStages, LETTER_PRE, serial, P, nfOf, gbm };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Voice = api;
 })(typeof window !== "undefined" ? window : globalThis);

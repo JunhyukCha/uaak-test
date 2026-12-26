@@ -1,8 +1,9 @@
 // Whole stages played by voice without a browser: real people's recordings (play_people.py) go through the real engine and steer the real stages, with friends talking and noises in between.
 // The player here decides from what is on the stage what to shout, sometimes too early or too late, sometimes just for fun; so whether the game's guess (stage.fits) is right comes out of the play itself.
-//   node play_sim.js <test|dev> [NAME=VALUE,... numbers of voice.js P]     OFF: SET lean=0.   PEOPLE=40 fewer people, STAGE=run|ride only one stage, SEED=1 other luck, CAP=60 seconds a stage, JSON_OUT=file every play
+//   node play_sim.js <test|dev> [NAME=VALUE,... numbers of voice.js P]     OFF: SET lean=0.   LETTERS=0 without the letter check at the last look (a slow phone). PEOPLE=40 fewer people, STAGE=run|ride only one stage, SEED=1 other luck, CAP=60 seconds a stage, JSON_OUT=file every play (compare two with compare.py), ORT=<module> another runtime
 const fs = require("fs"), path = require("path"), { fork } = require("child_process"), E = "/home/claude/eval", REPO = process.env.REPO || path.join(__dirname, "../..");
 const SR = 16000, CH = 512, DT = CH / SR, KINDS = (process.env.STAGE || "run,ride").split(","), CAP = +process.env.CAP || 120;
+const LAG = 0.05;      // how long the letter check takes in the browser (phon_worker.js)
 const IDS = ["jump", "right", "left", "action"], HELD = { right: 1, left: 1 };
 const rand = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -14,18 +15,18 @@ function show(name, plays) {
 }
 
 async function worker([set, part, parts, setting]) {
-  const V = require(path.join(REPO, "voice.js")), Stage = require(path.join(REPO, "stage.js")), Ride = require(path.join(REPO, "ride.js")), ort = require(E + "/node_modules/onnxruntime-web"); ort.env.wasm.numThreads = 1;
+  const V = require(path.join(REPO, "voice.js")), Stage = require(path.join(REPO, "stage.js")), Ride = require(path.join(REPO, "ride.js")), ort = require(process.env.ORT || E + "/node_modules/onnxruntime-web"); ort.env.wasm.numThreads = 1;
   for (const kv of setting.split(",").filter(Boolean)) { const [k, v] = kv.split("="); V.P[k] = +v; }
-  const model = JSON.parse(fs.readFileSync(process.env.MODEL || path.join(REPO, "lib/follow.json"))), vad = await V.loadVad(ort, fs.readFileSync(path.join(REPO, "lib/silero_vad_v5.onnx"))), embed = await V.loadEmbed(ort, fs.readFileSync(path.join(REPO, "lib/fingerprint.onnx")));
+  const model = JSON.parse(fs.readFileSync(process.env.MODEL || path.join(REPO, "lib/follow.json"))), vad = await V.loadVad(ort, fs.readFileSync(path.join(REPO, "lib/silero_vad_v5.onnx"))), embed = await V.loadEmbed(ort, fs.readFileSync(path.join(REPO, "lib/fingerprint.onnx"))), letters = await require("../letters")(ort, V, REPO);
   const dir = `${E}/people_${set}`, all = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && new RegExp(process.env.ONLY || "").test(f)).sort(), step = Math.max(1, all.length / (+process.env.PEOPLE || all.length)), sids = []; for (let i = 0; i < all.length; i += step) sids.push(all[Math.floor(i)]);
   const plays = []; let skipped = 0;
   for (const [n, file] of sids.entries()) {
     if (n % parts !== part) continue;
     const who = JSON.parse(fs.readFileSync(path.join(dir, file))), raw = fs.readFileSync(path.join(dir, who.sid + ".f32")), pcm = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4), clip = ([a, n]) => pcm.subarray(a, a + n);
-    const bank = V.createFollowBank(["right", "left"], model);
+    const bank = V.createFollowBank(["right", "left"], model); bank.letters = letters.model;
     for (const [act, a, len] of who.enroll) {
-      const x = clip([a, len]), eng = V.createEngine({ sampleRate: SR, vad, embed, bank }); let got = null; eng.record((r) => (got = r));
-      for (let i = 0; i < x.length; i += CH) await eng.push(x.subarray(i, i + CH)); for (let j = 0; j < 60 && !got; j++) await new Promise((r) => setTimeout(r, 1));
+      const x = clip([a, len]), eng = V.createEngine({ sampleRate: SR, vad, embed, letters: letters.run, bank }); let got = null; eng.record((r) => (got = r));
+      for (let i = 0; i < x.length; i += CH) await eng.push(x.subarray(i, i + CH)); for (let j = 0; j < 2000 && !got; j++) await new Promise((r) => setTimeout(r, 1));
       if (got) bank.add(act, got.tmpl, got.peak, false, got.embs, got.dur, got);
     }
     if (IDS.some((id) => !(bank.bank[id] || []).length)) { skipped++; continue; }      // the game would ask again
@@ -40,19 +41,23 @@ async function worker([set, part, parts, setting]) {
       const x = at(r.t0), ok = x && x.kind === "cmd" && x.id === l; if (process.env.ORACLE && !ok) return; note[ok ? "good" : "bad"]++;
       learned(l, r); const k = bank.bank[l][bank.bank[l].length - 1]; if (x && x.kind === "cmd") { k.src = x.src; k.word = x.id; }
     };
-    for (const [turn, kind] of KINDS.entries()) { const c = await play({ V, vad, embed, bank, who, clip, Ride, stage: (kind === "ride" ? Ride : Stage), kind, rnd: rand(1000 * n + (kind === "ride" ? 7 : 3) + 7919 * (+process.env.SEED || 0) + 101 * (turn >> 1)) }); plays.push({ sid: who.sid, bg: who.cond.bg, kind, turn, good: note.good, bad: note.bad, ...c }); note.good = note.bad = 0; }
+    for (const [turn, kind] of KINDS.entries()) { const c = await play({ V, vad, embed, letters, bank, who, clip, Ride, stage: (kind === "ride" ? Ride : Stage), kind, rnd: rand(1000 * n + (kind === "ride" ? 7 : 3) + 7919 * (+process.env.SEED || 0) + 101 * (turn >> 1)) }); plays.push({ sid: who.sid, bg: who.cond.bg, kind, turn, good: note.good, bad: note.bad, ...c }); note.good = note.bad = 0; }
   }
   process.send({ plays, skipped }, () => process.exit(0));
 }
 
-async function play({ V, vad, embed, bank, who, clip, Ride, stage: Rules, kind, rnd }) {
+async function play({ V, vad, embed, letters, bank, who, clip, Ride, stage: Rules, kind, rnd }) {
   const any = (a, b) => a + rnd() * (b - a), pick = (l) => l[Math.floor(rnd() * l.length)], db = (v) => 10 ** (v / 20), bg = clip(who.bg);
   const st = Rules.createStage(Rules.LEVELS[0], 1), me = st.players[0], truth = (bank.note.truth = []), events = [], on = [];      // on: the sounds in the air now
   let now = 0, said = null, quiet = 0;
   bank.fits = () => st.fits(0);
-  const eng = V.createEngine({ sampleRate: SR, vad, embed, bank, onEvent: (e) => {
+  const late = [], hears = (e) => {
     if (e.type === "sound") { events.push({ t: e.t, at: e.at, label: e.label, guess: e.guess, fit: e.label === "?" ? 0 : st.fits(0)[e.label] }); if (e.label === "?") st.command(0, "?"); else st.command(0, e.label, e.loud); }
     else if (e.type === "onset") st.onset(0); else if (e.type === "hold") st.hold(0, e.loud); else if (e.type === "end") st.release(0);
+  };
+  const eng = V.createEngine({ sampleRate: SR, vad, embed, letters: letters.run, bank, onEvent: (e) => {      // an answer of the letter check comes a little later, and what follows it waits for it
+    const slow = e.type === "sound" && e.letters !== undefined; if (slow) e.at += LAG - e.letters / 1000;
+    if (slow || late.length) late.push({ due: slow ? now + LAG : now, e }); else hears(e);
   } });
   const start = (x, gain) => { const s = { x, i: 0, gain, off: Infinity }; on.push(s); return s; };
   function say(id, gain, fun) {
@@ -73,7 +78,7 @@ async function play({ V, vad, embed, bank, who, clip, Ride, stage: Rules, kind, 
     for (let i = 0; i < CH; i++) buf[i] = bg[(at + i) % bg.length];
     for (const s of on) { const n = Math.min(CH, s.x.length - s.i); for (let i = 0; i < n; i++) { const past = s.i + i - s.off; buf[i] += s.x[s.i + i] * s.gain * (past > 0 ? Math.exp(-past / 190) : 1); } s.i += CH; if (s.i >= s.x.length || s.i > s.off + 1600) s.x = null; }
     for (let i = on.length - 1; i >= 0; i--) if (!on[i].x) on.splice(i, 1);
-    await eng.push(buf); now += DT; st.step(DT / 2); st.step(DT / 2);
+    await eng.push(buf); now += DT; while (late.length && late[0].due <= now) hears(late.shift().e); st.step(DT / 2); st.step(DT / 2);
     if (said && HELD[said.id] && now > said.t0 + 0.15 && now < said.t1 + 0.1 && me.walk === (said.id === "right" ? 1 : -1)) said.goes = true;      // said again before the last one had ended: it simply goes on
   }
   await new Promise((r) => setTimeout(r, 2));
@@ -86,6 +91,7 @@ async function play({ V, vad, embed, bank, who, clip, Ride, stage: Rules, kind, 
   for (const [i, e] of events.entries()) if (!used.has(i) && e.label !== "?" && cmds.some((x) => e.t >= x.t0 - 0.15 && e.t <= x.t1 + 0.25)) { up("extra"); used.add(i); }      // one shout, two commands
   for (const x of truth) if (x.kind !== "cmd" && x.t1 < now - 0.4) { up(x.kind); if (events.some((e, i) => { if (used.has(i) || e.label === "?" || e.t < x.t0 - 0.1 || e.t > x.t1 + 0.1) return false; used.add(i); return true; })) up(x.kind + "Fire"); }
   for (const [i, e] of events.entries()) if (!used.has(i) && e.label !== "?") up("nowhere");
+  c.by = {}; for (const x of cmds) { const b = (c.by[x.label] = c.by[x.label] || [0, 0]); b[0]++; if (x.got === "right") b[1]++; }
   const mine = new Set(cmds.map((x) => x.e)); for (const e of events) if (e.label !== "?" && !mine.has(e) && e.fit < 0.5) up("odd");      // a command nobody gave that is of no use there either
   return c;
 }

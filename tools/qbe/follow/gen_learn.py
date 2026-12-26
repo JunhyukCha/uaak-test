@@ -2,22 +2,18 @@
 #   python3 gen_learn.py <train|dev> [part] [parts]   -> eval/learn_<train|dev>/<person>.json + .f32
 # train: Speech Commands training speakers (sc_train.py) and AudioMNIST people 31-45, with noises of kinds the tests never use. dev: Speech Commands validation speakers and AudioMNIST 46-60. The 83 test people are in neither.
 # In 6 of 10 sessions two of the words are held ones (stretched to about three times their length).
-import json, os, sys, io, pickle, zipfile, glob, subprocess, random, numpy as np, soundfile as sf
+import json, os, sys, io, pickle, glob, subprocess, random, numpy as np, soundfile as sf, noises
 from scipy.signal import resample_poly, fftconvolve
 SET = sys.argv[1]; PART, PARTS = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else (0, 1); OUT = f"/home/claude/eval/learn_{SET}"; os.makedirs(OUT, exist_ok=True)
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../eval/gen.py")).read().split("# Speech Commands: 53 different people")[0]
 src = src.replace("    on = np.where(e > thr)[0]\n", "    on = np.where(e > thr)[0]\n    if not len(on): return 0, len(x)\n")
 os.environ.update(GAMELIKE="1", OUT="/tmp/none"); g = {"__name__": "gen", "__file__": "gen.py"}; exec(src, g)
 SR = 16000
-if SET == "train":      # noises of kinds the test and dev sessions never use
-    z = zipfile.ZipFile("/home/claude/data/raw/esc.zip"); used = set(g["esc_by"]); g["esc"] = {}; g["esc_by"].clear()
-    for r in z.read("ESC-50-master/meta/esc50.csv").decode().split("\n")[1:]:
-        if not r.strip(): continue
-        f, _, _, cat = r.split(",")[:4]
-        if cat in used: continue
-        x, sr = sf.read(io.BytesIO(z.read("ESC-50-master/audio/" + f)), dtype="float32"); x = x.mean(1) if x.ndim > 1 else x
-        g["esc"][f] = resample_poly(x, 160, 441).astype(np.float32); g["esc_by"][cat].append(f)
-    g["EVENTS"][:] = sorted(g["esc_by"]); g["AMBIENT"][:] = sorted(g["esc_by"])
+if SET == "train":      # other noises than the test and dev sessions, and only ones that may be used in a game that is sold (noises.py)
+    kinds = noises.load(set(g["esc_by"])); g["esc"] = {}; g["esc_by"].clear()
+    for kind, clips in kinds.items():
+        for i, x in enumerate(clips): g["esc"][f"{kind}|{i}"] = x; g["esc_by"][kind].append(f"{kind}|{i}")
+    g["EVENTS"][:] = sorted(kinds); g["AMBIENT"][:] = sorted(kinds)
 trim, level, background, span = g["trim"], g["level"], g["background"], g["span"]
 def held(x):
     p = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "-", "-af", "atempo=0.5,atempo=0.62,dynaudnorm=f=60:g=5", "-f", "f32le", "-ar", "16000", "-"], input=x.astype(np.float32).tobytes(), capture_output=True, check=True)

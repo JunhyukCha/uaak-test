@@ -23,10 +23,7 @@
   // 따라하기: the player says each sound 3 times; a shared judge (trained once on other people) decides "same sound or not"
   const bank = Voice.createFollowBank(LONG, null, null);
   Voice.P.fuse = 0;   // every word is judged the same way (no dedicated model for particular words)
-  // 보정 없이: a model trained on these four sounds from many voices and languages (no player recordings needed)
-  const presetBank = Voice.createPresetBank(["우", "이", "팍", "벧"], ["우", "이"]);
-  let usePreset = true, presetEmbed = null;
-  const MODEL_VER = "follow-6 (player words, spelled-sound check)";
+  const MODEL_VER = "follow-7 (player words, spelled-sound check, letters at the last looks)";
   let actx = null, engine = null, vad = null, embed = null, micOn = false, ring = null, ringN = 0;
   let denoise = false, rnState = null, rnN = 0; const rnBuf = new Float32Array(480);
   const NOISY_DB = 99;               // noise removal off: RNNoise can erase a long held 우~/이~ (it hears a steady hum as noise)
@@ -46,15 +43,15 @@
     if (e.type === "level") { lastDb = e.db; floorDb = e.floor; return; }
     if (e.type === "hold") return;
     if (e.type === "error") { note({ ev: "error", msg: String(e.error && e.error.message || e.error) }); return; }
-    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), lim: e.lim && +e.lim.toFixed(2), stage: e.stage, lean: e.lean && +e.lean.toFixed(2), p: e.p && +e.p.toFixed(2), at: e.at && +e.at.toFixed(3), dur: e.dur, mode });
+    note({ ev: e.type, t: +(e.t || 0).toFixed(3), label: e.label, guess: e.guess, d: e.d && +e.d.toFixed(2), second: e.second && +e.second.toFixed(2), lim: e.lim && +e.lim.toFixed(2), stage: e.stage, lean: e.lean && +e.lean.toFixed(2), p: e.p && +e.p.toFixed(2), at: e.at && +e.at.toFixed(3), letters: e.letters, dur: e.dur, mode });
   });
 
   async function loadModel() {            // Silero VAD (2 MB) + the sound model on the ONNX runtime; once per visit
     ort.env.wasm.wasmPaths = new URL("lib/", location.href).href; ort.env.wasm.numThreads = 1;
     if (!vad) vad = await Voice.loadVad(ort, new URL("lib/silero_vad_v5.onnx", location.href).href);
-    if (!presetEmbed) presetEmbed = await Voice.loadEmbed(ort, new URL("lib/preset.onnx", location.href).href);   // both modes use it
     if (!embed) embed = await Voice.loadEmbed(ort, new URL("lib/fingerprint.onnx", location.href).href);
-    if (!bank.model) bank.model = await (await fetch(new URL("lib/follow.json", location.href))).json();
+    const json = async (f) => (await fetch(new URL(f, location.href))).json();
+    if (!bank.model) [bank.model, letterModel] = await Promise.all([json("lib/follow.json"), json("lib/letters.json")]);
     return vad;
   }
   // everything is fetched as soon as the page opens, so the buttons do not wait
@@ -69,8 +66,8 @@
   }
   function makeEngine() {
     engineBase = ring && actx ? ringN / actx.sampleRate : 0;
-    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed: usePreset ? presetEmbed : embed, bank: usePreset ? presetBank : bank, onEvent: emit });
-    note({ ev: "engine", preset: usePreset, base: +engineBase.toFixed(3) });
+    engine = Voice.createEngine({ sampleRate: actx.sampleRate, vad, embed, letters: hearLetters, bank, onEvent: emit });
+    note({ ev: "engine", letters: !!bank.letters, base: +engineBase.toFixed(3) });
   }
   async function startMic() {
     if (micOn) return;
@@ -123,8 +120,8 @@
     const D = diag.buf, len = Math.min(diag.n, D.length), first = diag.n - len, pcm = new Int16Array(len);
     for (let i = 0; i < len; i++) pcm[i] = D[(first + i) % D.length];
     const info = new TextEncoder().encode(JSON.stringify({ startT: first / diag.rate, rate: diag.rate, settings: diag.settings, ua: navigator.userAgent,
-      floor: engine && engine.floor, sounds: SOUNDS.map((s) => s.key), preset: usePreset, follow: !usePreset, model: MODEL_VER,
-      p: { pOk: Voice.P.pOk, pSure: Voice.P.pSure, fOk: Voice.P.fOk, fSure: Voice.P.fSure, fHint: Voice.P.fHint, gate: Voice.P.gate, riseTrig: Voice.P.riseTrig }, log: diag.log }));
+      floor: engine && engine.floor, sounds: SOUNDS.map((s) => s.key), follow: true, letters: !!bank.letters, model: MODEL_VER,
+      p: { fOk: Voice.P.fOk, fSure: Voice.P.fSure, fHint: Voice.P.fHint, gate: Voice.P.gate, riseTrig: Voice.P.riseTrig }, log: diag.log }));
     const pad = info.length & 1, size = 44 + 8 + info.length + pad + pcm.byteLength - 8;
     const head = new DataView(new ArrayBuffer(44 + 8 + info.length + pad)); let o = 0;
     const str = (s) => { for (const c of s) head.setUint8(o++, c.charCodeAt(0)); }, u32 = (v) => { head.setUint32(o, v, true); o += 4; }, u16 = (v) => { head.setUint16(o, v, true); o += 2; };
@@ -324,13 +321,16 @@
     }
     makeEngine(); keyboardOnly = false; return true;
   }
-  async function beginPreset(next) { usePreset = true; if (await openMic()) next(); }
   // 글자로 확인: a universal phone recognizer checks that each take is the written sound (any sound, nothing per word)
-  let phon = null, phonLoading = null;
+  let phon = null, phonLoading = null, letterModel = null;
   const PHON_THR = -1.3;   // per written phone: how far from what the recognizer heard
+  // ... and while playing it listens along at the last looks at an unclear sound (voice.js, letters). Only in a thread of its own: without one the picture would stand still each time
+  const hearLetters = async (x) => (bank.letters ? Voice.lettersOf(await phon(x), bank.letters) : null);
   function loadPhonModel() {
-    if (!phonLoading) phonLoading = fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got) => prep(`준비 중… 발음 확인 모델 ${Math.min(99, Math.round((got / 70.7e6) * 100))}%`))   // 70.7 MB unpacked (the server may send it compressed)
-      .then((bytes) => Phon.loadPhon(ort, bytes)).then((f) => (phon = f)).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
+    const get = () => fetchBytes(new URL("lib/zipa.int8.onnx", location.href).href, (got) => prep(`준비 중… 발음 확인 모델 ${Math.min(99, Math.round((got / 70.7e6) * 100))}%`))   // 70.7 MB unpacked (the server may send it compressed)
+    if (!phonLoading) phonLoading = get().then((bytes) => Phon.loadPhonApart(new URL("phon_worker.js", location.href).href, bytes))
+      .catch(async (e) => { note({ ev: "phon-here", msg: String(e && e.message || e).slice(0, 200) }); return Phon.loadPhon(ort, await get()); })
+      .then((f) => { phon = f; if (f.apart) bank.letters = letterModel; return f; }).catch((e) => { note({ ev: "phon-failed", msg: String(e && e.message || e) }); phonLoading = null; return null; });
     return phonLoading;
   }
   async function fetchBytes(url, onProg) {
@@ -352,7 +352,6 @@
   }
   // 글자 확인 테스트: type anything, say it, see whether it is heard as what you typed
   async function phonTest() {
-    usePreset = true;
     if (!(await openMic())) return;
     if (!phon) { $("msg").textContent = "발음 확인 모델 받는 중… 조금만 기다려 주세요"; await loadPhonModel(); }
     if (!phon) { $("msg").textContent = "발음 확인 모델을 못 받았어요. 새로고침해 주세요."; return; }
@@ -396,11 +395,10 @@
     if (starting) return;
     starting = true;
     try {
-      usePreset = false;
       if (!(await openMic())) return;
       if (!phon) { $("msg").textContent = "발음 확인 모델 받는 중… 조금만 기다려 주세요"; await loadPhonModel(); if ($("msg")) $("msg").textContent = ""; }
       if (mode !== "title") return;
-      if (fresh) bank.clear(); else { restore(); loadVoices(); }
+      if (fresh) bank.clear(); else { restore(); loadVoices(); hearSaved(); }
       heardRoom = false;
     } finally { starting = false; }
     next();
@@ -532,20 +530,13 @@
   }
   // is the take really the asked sound? the dedicated four-sound model must hear it as that sound
   // (not perfect: it must be at least 10% sure and at least 0.3 x its best guess among the four)
-  const PRESET_NAMES = ["우", "이", "팍", "벧"];
   const ro = (w) => { const c = bare(w).charCodeAt(bare(w).length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? "으로" : "로"; };   // 벧으로 / 우로
-  function soundsLike(s, r) {
-    const i = PRESET_NAMES.indexOf(s.key); if (i < 0 || !r.e2) return null;   // a sound the model does not know: no check
-    const best = PRESET_NAMES.map((_, j) => Math.max(...Object.values(r.e2).map((v) => v[j]))), p = best[i];
-    return { p, ok: p >= 0.1 && p >= 0.3 * Math.max(...best), heard: PRESET_NAMES[best.indexOf(Math.max(...best))] };
-  }
   function check(s, r) {
     if (r.peak - r.floor < 12) return "조금 더 크게!";
     if (r.dur < 0.05) return "너무 짧아요. 한 번 더!";
     if (s.long && r.dur < 0.25) return `더 길게! ${bare(s.key)}~~~ (${r.dur.toFixed(2)}초로 들렸어요)`;
     if (!s.long && r.dur > 1.0) return "짧게 끊어서!";
     if (r.dur > 3) return "너무 길어요. 한 번 더!";
-    if (!phon) { const like = usePreset ? null : soundsLike(s, r); if (like && !like.ok) return `'${s.key}'${ro(s.key)} 안 들려요. ▶ 예시 듣기로 들어 보고 다시!`; }
     return "";
   }
   function teach(i, nth, of, canSwap) {     // -> "swap" when the player asks for another word instead
@@ -568,9 +559,9 @@
       let turn = 0;                          // "이 소리 처음부터" and the example start a new turn: a take of an older one no longer counts
       const next = () => { const mine = turn; engine.record(async (r) => {
         if (gone() || mine !== turn) return;
-        let err = "", like = null, pc = null;
+        let err = "", pc = null;
         try {
-          err = check(s, r); like = soundsLike(s, r);
+          err = check(s, r);
           if (!err && phon) {
             $("msg").textContent = "확인 중…"; pc = await phonCheck(s, r);
             if (pc && pc.failed) { if (++fails < 2) err = "잘 못 들었어요. 한 번 더!"; else fails = 0; }   // a second failure in a row: keep the take unchecked rather than get stuck
@@ -580,7 +571,7 @@
           }
         } catch (e) { note({ ev: "take-error", msg: String(e && (e.message || e)).slice(0, 200) }); err = "잘 못 들었어요. 한 번 더!"; }
         if (gone() || mine !== turn) return;
-        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err, like: like && +like.p.toFixed(3), heard: like && like.heard,
+        note({ ev: "take", key: s.key, t0: +r.t0.toFixed(3), t1: +r.t1.toFixed(3), dur: +r.dur.toFixed(2), peak: +r.peak.toFixed(1), floor: +r.floor.toFixed(1), err,
           phon: pc && pc.score !== undefined ? +pc.score.toFixed(2) : null, phonHeard: pc && pc.heard, said: pc && pc.said, ipa: pc && pc.ipa, phonFailed: !!(pc && pc.failed) });
         if (err && !(err.startsWith("더 길게") && ++misses >= 2)) { $("msg").textContent = err; Front.hit("no", 0.9, 0); return next(); }   // length: accept on the 2nd try anyway
         misses = 0;
@@ -669,9 +660,18 @@
     try {
       const out = {};
       for (const [k, a] of Object.entries(bank.bank)) out[k] = a.filter((x) => !x.learned).map((x) => ({ peak: x.peak, dur: x.dur, maxP: x.maxP, loud: x.loud, t: x.t.map((f) => Array.from(f, (v) => Math.round(v * 1000) / 1000)),
-        e: x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Array.from(v, (u) => Math.round(u * 10000) / 10000)])) : null }));
+        z: x.z ? Object.fromEntries(Object.entries(x.z).map(([D, v]) => [D, packLetters(v)])) : null, e: x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Array.from(v, (u) => Math.round(u * 10000) / 10000)])) : null }));
       localStorage.setItem(STORE, JSON.stringify({ bank: out, denoise, words: SOUNDS.map((s) => s.key) }));
     } catch (e) { /* private mode: calibrate each time */ }
+  }
+  const packLetters = (z) => z.map((r) => btoa(String.fromCharCode(...Array.from(r, (v) => Math.round(v * 127) + 128)))).join(" ");      // numbers from -1 to 1, a byte each
+  const unpackLetters = (s) => s.split(" ").map((r) => Float32Array.from(atob(r), (c) => (c.charCodeAt(0) - 128) / 127));
+  async function hearSaved() {             // words saved before the letter check listened along: it hears the one take that was kept as sound, so nobody has to say them again
+    for (const s of SOUNDS) {
+      const list = bank.bank[s.key], v = (voices[s.key] || [])[0]; if (!bank.letters || !list || !v || list.some((x) => x.z && Object.keys(x.z).length)) continue;
+      const z = {}, a = Voice.LETTER_PRE - 800;      // it was kept from 0.05 s before the sound on
+      try { for (const D of Voice.letterStages()) { const x = new Float32Array(Voice.letterLen(D)); x.set(Phon.to16k(v.data, v.rate).subarray(0, x.length - a), a); z[D] = await hearLetters(x); } list[0].z = z; } catch (e) { note({ ev: "phon-error", msg: String(e && e.message || e).slice(0, 200) }); }
+    }
   }
   function saveWords() { try { localStorage.setItem(WORD_STORE, JSON.stringify(SOUNDS.map((s) => s.key))); } catch (e) { /* private mode */ } }
   function load() { try { const d = JSON.parse(localStorage.getItem(STORE)); return d && d.bank ? d : null; } catch (e) { return null; } }
@@ -679,7 +679,7 @@
     for (const k of Object.keys(bank.bank)) if (slotOf(k) < 0 || bank.bank[k].length < TAKES) bank.clear(k);
     const d = load(), had = new Set(Object.keys(bank.bank));
     setDenoise(false);
-    if (d) for (const [k, a] of Object.entries(d.bank)) if (slotOf(k) >= 0 && !had.has(k)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null, x.dur, { maxP: x.maxP, loud: x.loud }));
+    if (d) for (const [k, a] of Object.entries(d.bank)) if (slotOf(k) >= 0 && !had.has(k)) a.forEach((x) => bank.add(k, x.t.map((f) => Float32Array.from(f)), x.peak, false, x.e ? Object.fromEntries(Object.entries(x.e).map(([D, v]) => [D, Float32Array.from(v)])) : null, x.dur, { maxP: x.maxP, loud: x.loud, z: x.z ? Object.fromEntries(Object.entries(x.z).map(([D, v]) => [D, unpackLetters(v)])) : null }));
     bank.tune();
   }
 
@@ -792,14 +792,11 @@
   $("restart").onclick = () => { if (mode === "play") startStage(); };
   // how readily a sound counts: 엄격 = fewer accidental commands from talking/coughing, 너그럽게 = fewer "?"
   const JUDGE = { "엄격": [3.0, 0.8], "보통": [3.5, 0.87], "너그럽게": [5.0, 0.95] }, JUDGE_KEY = "uaak-judge";
-  // preset model: [accept when the best sound's probability >= this, decide early (130 ms) when >= this]
-  const PRESET_JUDGE = { "엄격": [0.3, 0.6], "보통": [0.2, 0.5], "너그럽게": [0.12, 0.4] };
   // follow-along judge: [accept, decide early, "?" instead of silence, a sound right after another]
   const FOLLOW_JUDGE = { "엄격": [0.5, 0.8, 0.3, 0.6], "보통": [0.3, 0.7, 0.15, 0.45], "너그럽게": [0.2, 0.6, 0.08, 0.3] };
   function setJudge(name) {
     if (!JUDGE[name]) name = "보통";
     [Voice.P.aWide, Voice.P.rWide] = JUDGE[name];
-    [Voice.P.pOk, Voice.P.pSure] = PRESET_JUDGE[name];
     [Voice.P.fOk, Voice.P.fSure, Voice.P.fHint, Voice.P.fOkCut] = FOLLOW_JUDGE[name];
     try { localStorage.setItem(JUDGE_KEY, name); } catch (e) {}
     document.querySelectorAll(".judge-btn, #judge").forEach((b) => { b.textContent = "판정: " + name; });

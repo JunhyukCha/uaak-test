@@ -14,7 +14,7 @@ pip install scikit-learn onnxruntime soundfile pyarrow scipy numba
 | 자료 | 어디에 둘지 | 쓰임 |
 | --- | --- | --- |
 | Speech Commands v2 (parquet: path, label, opus) | `data/sc/train.parquet`, `data/sc/test.parquet` | 학습(train), 83명 시험(test) |
-| ESC-50 (parquet: filename, category, audio) | `data/esc/0.parquet`, `data/esc/1.parquet` | 생활 소음. 23종은 시험용, 27종은 학습용 |
+| ESC-50 (parquet: filename, category, audio) | `data/esc/0.parquet`, `data/esc/1.parquet` | 생활 소음. **시험용**(23종). 상업 이용 금지라 학습에는 쓰지 않음. 그 안의 ESC-10(CC BY 3.0) 중 시험에 안 쓰는 5종만 학습에 씀 |
 | [AudioMNIST](https://github.com/soerenab/AudioMNIST) | `data/AudioMNIST` | 83명 시험 |
 | MSWC 7개 언어 (`eval/train/dl_mswc.sh`) | `data/mswc/x/<언어>/` | fingerprint 모델 학습에만 |
 
@@ -22,16 +22,18 @@ pip install scikit-learn onnxruntime soundfile pyarrow scipy numba
 
 parquet 대신 원본 압축 파일로도 됨: `eval/prep_raw.py` 맨 위에 적힌 세 파일을 `data/raw/`에 받고 실행. 숫자를 고를 때 쓰는 다른 73명(`sc_dev.npz`, `AudioMNIST2`)도 같이 만듦. 이렇게 만든 83명 시험은 79% / 13% / 3%로, `CLAUDE.md`의 점수(80% / 15% / 3%)와 거의 같음.
 
-## 따라하기 판정(`lib/follow.json`) 다시 학습하기
+## 따라하기 판정(`lib/follow.json`, `lib/letters.json`) 다시 학습하기
 
-한 사람당 네 말을 3번씩 따라 하고, 그 뒤에 같은 말을 여러 번 외치는 녹음을 만들어 진짜 엔진에 돌림. 소리마다 특징을 두 번 뽑음: 따라하기 3개만 있을 때와, 그 앞에서 배운 소리가 섞였을 때(잘못 배운 것도 그대로). 시험에 쓰는 83명은 들어가지 않음.
+한 사람당 네 말을 3번씩 따라 하고, 그 뒤에 같은 말을 여러 번 외치는 녹음을 만들어 진짜 엔진에 돌림. `follow.json`은 소리만 보고, `letters.json`은 0.28초와 0.4초에 발음 확인 모델이 들은 것까지 봄. 소리마다 특징을 두 번 뽑음: 따라하기 3개만 있을 때와, 그 앞에서 배운 소리가 섞였을 때(잘못 배운 것도 그대로). 시험에 쓰는 83명은 들어가지 않음. 학습에 넣는 소음은 `noises.py`에 있고, **팔 때도 써도 되는 것만** 넣기.
 
 ```
 cd /home/claude/bbet/tools/qbe/follow && python3 sc_train.py                                  # data/raw의 Speech Commands에서 학습용 사람 고르기
 for s in train dev; do for p in 0 1 2 3; do python3 gen_learn.py $s $p 4 & done; wait; done    # 444판, 88판
 mkdir -p /home/claude/learn && cd /home/claude/learn
-node /home/claude/bbet/tools/qbe/follow/dump_learn.js dev && node /home/claude/bbet/tools/qbe/follow/dump_learn.js train      # 2분, 9분
-python3 /home/claude/bbet/tools/qbe/follow/train_learn.py follow_new.json                      # 1분. dev 점수도 보여 줌
+T=/home/claude/bbet/tools/qbe/follow
+node $T/dump_learn.js base && python3 $T/train_learn.py base /home/claude/bbet/lib/letters.json   # 1분. 발음 127개를 숫자 64개로 줄이는 표. 이걸 바꾸면 아래도 모두 다시
+node $T/dump_learn.js dev && node $T/dump_learn.js train                                       # 5분, 30분. 급하면 `ORT=`에 onnxruntime-node를 부르는 파일을 주면 2.5배 빠름
+python3 $T/train_learn.py follow_new.json /home/claude/bbet/lib/letters.json                   # 2분. dev 점수도 보여 줌
 ```
 
 - 무엇을 배울지는 지금 들어 있는 모델이 정하므로, 모델이 바뀌면 특징도 조금 달라짐. 지금 모델은 바로 전 모델로 뽑은 특징으로 학습함(`git show 57a0627:lib/follow.json > old.json`, `MODEL=old.json node … dump_learn.js`).
@@ -44,22 +46,27 @@ python3 /home/claude/bbet/tools/qbe/follow/train_learn.py follow_new.json       
 
 ```
 cd /home/claude/eval && OUT=/home/claude/eval/sessions3 GAMELIKE=1 python3 gen.py
-cd ../qbe/follow
+cd /home/claude/bbet/tools/qbe/follow
 MODEL=/home/claude/bbet/lib/follow.json node dump.js /home/claude/eval/sessions3 te_0.json 0 2
 MODEL=/home/claude/bbet/lib/follow.json node dump.js /home/claude/eval/sessions3 te_1.json 1 2
 python3 score_follow.py "te_*.json"
 ```
 
-기준값 바꿔 보기: `SET=fOk=0.2,fSure=0.6 MODEL=... node dump.js ...`
+발음 확인 모델 없이: `LETTERS=0`. 예전 엔진과 비교: `VOICE=다른폴더/voice.js`(스테이지 시험은 `REPO=다른폴더`). 기준값 바꿔 보기: `SET=fOk=0.2,fSure=0.6 MODEL=... node dump.js ...`
 
 ## 스테이지를 목소리로 달려 보기 (`eval/play_sim.js`)
 
 가짜 플레이어가 화면을 보고 외칠 말을 정하고, 그 말은 실제 사람 녹음으로 나감. 진짜 엔진이 듣고 진짜 스테이지가 움직임. 사이사이 친구 말과 잡음이 섞임. 브라우저 없이 돌아감. 상황에 맞는 말의 기준을 낮추는 것(`voice.js`의 `lean`)처럼 게임과 소리가 얽힌 것을 잴 때 씀.
 
 ```
-cd /home/claude/eval && for p in 0 1 2 3; do python3 play_people.py test $p 4 & done; wait      # 한 번만. dev도 같은 방법으로
+cd /home/claude/bbet/tools/eval && for p in 0 1 2 3; do python3 play_people.py test $p 4 & done; wait      # 한 번만. dev도 같은 방법으로
 CAP=60 node play_sim.js test lean=0 ""      # 끈 것과 지금 것을 차례로. 하나에 2분쯤
+LETTERS=0 CAP=60 node play_sim.js test      # 발음 확인 모델 없이(느린 휴대폰)
+for s in 0 1 2; do SEED=$s CAP=60 JSON_OUT=new$s.json node play_sim.js dev; done      # 예전 것도 REPO=, JSON_OUT=old$s.json으로 똑같이
+python3 compare.py old0.json,old1.json,old2.json new0.json,new1.json,new2.json         # 사람마다 짝지어 비교. 오차까지
 ```
+
+**비교는 `compare.py`로, `SEED` 셋 이상으로.** 말을 모두 합친 비율은 속기 쉬움: 못 알아들은 사람이 같은 말을 수십 번 되풀이해서 몇 사람이 숫자를 끌고 감. 추락은 판마다 크게 달라서 두 번만 돌리면 우연한 차이(1분에 0.4번)도 진짜처럼 보임. 잘 알아들으면 구덩이에 더 자주 가서 추락이 같이 늘기도 하니 "끝까지"와 "초"를 같이 보기.
 
 숫자는 `dev`(73명)로 고르고, 마지막에 `test`(83명)로 한 번만 확인하기. 사람마다 똑같이 한 표. 가짜 플레이어의 습관은 만든 것이라 **절댓값보다 앞뒤 차이**를 보기. 조용한 방과 시끄러운 방(개 짖는 소리, 아기 울음이 계속 나는 방도 있음)나눠서 보여 줌.
 
@@ -90,6 +97,8 @@ Playwright로 실제 페이지를 열고 가짜 마이크에 녹음을 흘려 �
 | `shout_test.js` | 외친 말: 키보드로 뜨고 사라지는지, 넷이 한꺼번에 외쳐도 캐릭터·별·땅을 안 가리는지. 소리 모델 없이 15초 |
 
 ## 규칙 시험 (`test/`)
+
+`node tools/test/voice_test.js`: 소리 엔진의 0.28초와 0.4초 판정. 분명한 소리는 안 기다리는지, 짧은 말이 늦게 나가지 않는지, 발음 확인 모델이 늦거나 오류를 내거나 느린 휴대폰이어도 멈추지 않는지, 예전에 저장한 말도 되는지. 모델 없이 5초.
 
 `node tools/test/rules_test.js`: 단어 뽑기와 검사, 판 순서, 점수, 스테이지(달리기, 욕조 타기)를 끝까지 갈 수 있는지, 늦게 알아들어도 되는지, 캐릭터 두 명도 되는지. 브라우저 없이 1초. `node tools/test/mini_test.js [이름들]`: 작은 게임마다 늦게 외치는 사람, 작게만·크게만 외치는 사람, 4명, 느린 컴퓨터로 끝까지 해 보고 걸린 초·별·실수를 표로 보여 줌. 모두 20초. `node tools/test/reach.js`는 지금 숫자로 얼마나 멀리, 높이 뛰는지 보여 줌.
 
